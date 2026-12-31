@@ -1,0 +1,193 @@
+{
+  "entities": {
+    "Comparison": {
+      "title": "Comparison",
+      "description": "A scientific cell comparison workflow managed by the UCCA checkpointed orchestrator.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "researchObjective": { "type": "string", "maxLength": 4000 },
+        "state": {
+          "type": "string",
+          "enum": [
+            "CREATED",
+            "INGESTING",
+            "CLASSIFYING",
+            "OPTIMIZING_DATA",
+            "QUALITY_CHECKING",
+            "IDENTIFYING_TARGETS",
+            "PLANNING",
+            "VALIDATING_PLAN",
+            "EXECUTING",
+            "VALIDATING_RESULTS",
+            "INTERPRETING",
+            "GENERATING_REPORT",
+            "COMPLETED",
+            "NEEDS_USER_INPUT",
+            "PARTIALLY_COMPLETED",
+            "FAILED",
+            "CANCELLED"
+          ]
+        },
+        "selectionMode": { "type": "string", "enum": ["MANUAL", "AUTOMATIC", "HYBRID"] },
+        "privacyTier": {
+          "type": "string",
+          "enum": ["USER_LOCAL", "INSTITUTION_SERVER", "PRIVATE_CLOUD", "EXTERNAL_SERVICE"]
+        },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "title", "researchObjective", "state", "createdAt", "updatedAt"]
+    },
+    "Dataset": {
+      "title": "Dataset",
+      "description": "Standardized biological dataset metadata, optimization report, and raw storage provenance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "comparisonId": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 255 },
+        "sourceType": { "type": "string", "enum": ["FILE_UPLOAD", "URL", "PUBLIC_DATABASE", "BENCHMARK"] },
+        "detectedFormat": { "type": "string", "maxLength": 40 },
+        "detectedModality": { "type": "string", "maxLength": 60 },
+        "sensitivityTier": { "type": "string", "enum": ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED_PHI"] },
+        "sha256": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "name", "sourceType", "detectedFormat", "sensitivityTier", "sha256", "createdAt"]
+    },
+    "CellProfile": {
+      "title": "CellProfile",
+      "description": "Reusable biological cell entity profile with ontology annotation and confirmation provenance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 160 },
+        "entityLevel": {
+          "type": "string",
+          "enum": [
+            "INDIVIDUAL_CELL",
+            "CELL_TYPE",
+            "CELL_POPULATION",
+            "CELL_CLUSTER",
+            "CELL_LINE",
+            "CELL_STATE",
+            "EXPERIMENTAL_GROUP"
+          ]
+        },
+        "ontologyId": { "type": "string", "maxLength": 64 },
+        "species": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "label", "entityLevel", "createdAt"]
+    },
+    "PrivacyGrant": {
+      "title": "PrivacyGrant",
+      "description": "Three-tier external service authorization record evaluated by the fail-closed Privacy Router.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "provider": { "type": "string", "maxLength": 80 },
+        "serviceModelId": { "type": "string", "maxLength": 120 },
+        "retentionPolicy": { "type": "string", "enum": ["ZERO_RETENTION", "NO_TRAINING_STANDARD_RETENTION"] },
+        "noTrainingVerified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "REVOKED", "EXPIRED"] },
+        "expiresAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "provider", "serviceModelId", "retentionPolicy", "noTrainingVerified", "status", "expiresAt", "createdAt"]
+    },
+    "DecisionEvent": {
+      "title": "DecisionEvent",
+      "description": "Track B privacy-filtered metadata-only execution and decision telemetry event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "taskId": { "type": "string", "maxLength": 80 },
+        "stage": { "type": "string", "maxLength": 64 },
+        "durationMs": { "type": "number" },
+        "errorCategory": { "type": "string", "maxLength": 64 },
+        "configVersion": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "taskId", "stage", "durationMs", "configVersion", "createdAt"]
+    },
+    "OptimizationSuggestion": {
+      "title": "OptimizationSuggestion",
+      "description": "Agent-generated configuration optimization proposal awaiting developer review and staging tests.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "affectedComponent": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["PENDING_REVIEW", "IN_REVIEW", "APPROVED", "REJECTED"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "affectedComponent", "status", "createdAt"]
+    },
+    "ConfigurationVersion": {
+      "title": "ConfigurationVersion",
+      "description": "Immutable versioned agent configuration snapshot supporting production rollout and rollback.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "versionTag": { "type": "string", "maxLength": 64 },
+        "isActive": { "type": "boolean" },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "versionTag", "isActive", "approvedBy", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable privacy, authorization, SSRF, and configuration governance audit entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 80 },
+        "decision": { "type": "string", "enum": ["ALLOW", "DENY", "INFO"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "actorUid", "action", "decision", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/comparisons/{comparisonId}": {
+      "schema": "Comparison",
+      "description": "User-owned biological comparison workflows, checkpoints, plans, results, and reports."
+    },
+    "/datasets/{datasetId}": {
+      "schema": "Dataset",
+      "description": "User-owned standardized dataset metadata, quality reports, and provenance."
+    },
+    "/cell_profiles/{profileId}": {
+      "schema": "CellProfile",
+      "description": "User-owned reusable cell identity profiles with ontology evidence."
+    },
+    "/privacy_grants/{grantId}": {
+      "schema": "PrivacyGrant",
+      "description": "User-owned 3-level external authorization whitelist records."
+    },
+    "/decision_events/{eventId}": {
+      "schema": "DecisionEvent",
+      "description": "Server-only metadata-filtered Track B telemetry events for developer monitoring."
+    },
+    "/optimization_suggestions/{suggestionId}": {
+      "schema": "OptimizationSuggestion",
+      "description": "Server-only Agent optimization proposals gated by developer approval."
+    },
+    "/configuration_versions/{versionId}": {
+      "schema": "ConfigurationVersion",
+      "description": "Server-only versioned agent configurations with rollback history."
+    },
+    "/audit_logs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Server-only immutable privacy and governance audit log."
+    }
+  }
+}

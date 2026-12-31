@@ -1,0 +1,71 @@
+# Universal Cell Comparison Agent (UCCA) — Self-Hosted Docker Compose Stack
+# Run: cp .env.example .env && docker compose -f docker/docker-compose.yml up --build
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ucca}
+      POSTGRES_USER: ${POSTGRES_USER:-ucca_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ucca_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - ucca_pgdata:/var/lib/postgresql/data
+      - ../sql/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ucca_app} -d ${POSTGRES_DB:-ucca}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  python-bio-api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.python
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ucca_app}:${POSTGRES_PASSWORD:-ucca_dev_password}@postgres:5432/${POSTGRES_DB:-ucca}
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web-platform:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.web
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      PORT: 8080
+      PYTHON_BIO_API_URL: http://python-bio-api:8000
+    ports:
+      - "8080:8080"
+    volumes:
+      - ucca_raw_storage:/app/storage_data
+    depends_on:
+      - python-bio-api
+
+volumes:
+  ucca_pgdata:
+  ucca_raw_storage:

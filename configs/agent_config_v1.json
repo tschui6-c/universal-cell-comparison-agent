@@ -1,0 +1,40 @@
+{
+  "versionTag": "v1.0.0",
+  "description": "Initial production configuration for UCCA semantic mapping, QC thresholds, cell identification, and skill routing.",
+  "semanticMapping": {
+    "confidenceAutoApproveThreshold": 0.85,
+    "aliases": {
+      "gene_symbol": ["gene", "gene_symbol", "gene_name", "symbol", "hgnc_symbol", "feature", "feature_name", "gene_id", "ensembl_id"],
+      "cell_id": ["cell_id", "barcode", "cell", "cell_barcode", "obs_id"],
+      "sample_id": ["sample", "sample_id", "gsm", "replicate", "run_id"],
+      "group": ["group", "condition", "treatment", "phenotype", "cell_type", "cluster", "label", "cohort", "state"],
+      "batch": ["batch", "plate", "lane", "donor", "patient", "sequencing_run"],
+      "species": ["species", "organism", "taxon"]
+    }
+  },
+  "qualityControl": {
+    "minReplicatesForParametricBulk": 2,
+    "recommendedReplicatesBulk": 3,
+    "maxMissingRateWarning": 0.05,
+    "maxMitoPercentScRna": 20.0,
+    "minGenesPerCellScRna": 5
+  },
+  "differentialExpression": {
+    "defaultFdrThreshold": 0.05,
+    "defaultLog2FcThreshold": 1.0,
+    "runLeaveOneOutRobustness": true,
+    "pseudocount": 1.0
+  },
+  "pathwayEnrichment": {
+    "minOverlapGenes": 2,
+    "fdrThreshold": 0.10,
+    "runPrerankedGsea": true
+  },
+  "cellIdentification": {
+    "minMarkerScoreConfidence": 0.55,
+    "conflictDeltaThreshold": 0.25
+  },
+  "comparisonLimits": {
+    "maxTargetsPerComparison": 12
+  }
+}

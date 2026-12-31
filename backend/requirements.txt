@@ -1,0 +1,15 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+numpy>=1.26.0
+scipy>=1.13.0
+pandas>=2.2.0
+python-multipart>=0.0.12
+pytest>=8.3.0
+# Optional heavy bioinformatics extensions for self-hosted/HPC workers:
+# anndata>=0.10.9
+# scanpy>=1.10.3
+# polars>=1.9.0
+# pyarrow>=17.0.0
+# h5py>=3.12.0
+# squidpy>=1.6.1

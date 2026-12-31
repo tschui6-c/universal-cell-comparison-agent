@@ -1,0 +1,74 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection comparisons/{comparisonId} -> fields: id (string <= 80), ownerId (string <= 128, immutable), title (string <= 200), researchObjective (string <= 4000), state (string), selectionMode (string), privacyTier (string), createdAt (string), updatedAt (string)
+// - Collection datasets/{datasetId} -> fields: id (string <= 80), ownerId (string <= 128, immutable), comparisonId (string), name (string <= 255), sourceType (string), detectedFormat (string), detectedModality (string), sensitivityTier (string), sha256 (string == 64), createdAt (string)
+// - Collection cell_profiles/{profileId} -> fields: id (string <= 80), ownerId (string <= 128, immutable), label (string <= 160), entityLevel (string), ontologyId (string), species (string), createdAt (string)
+// - Collection privacy_grants/{grantId} -> fields: id (string <= 80), ownerId (string <= 128, immutable), provider (string), serviceModelId (string), noTrainingVerified (bool), retentionPolicy (string), status (string), expiresAt (string), createdAt (string)
+// - Collection decision_events/{eventId} -> server-only Track B metadata-filtered telemetry
+// - Collection optimization_suggestions/{suggestionId} -> server-only developer-reviewed config proposals
+// - Collection configuration_versions/{versionId} -> server-only versioned agent configurations
+// - Collection audit_logs/{logId} -> server-only immutable privacy & security audit trail
+//
+// Access Matrix:
+// - comparisons, datasets, cell_profiles, privacy_grants -> get/list: authenticated owner only (resource.data.ownerId == request.auth.uid); create/update/delete: server-only (firebase-admin after verifyIdToken)
+// - decision_events, optimization_suggestions, configuration_versions, audit_logs -> get/list/create/update/delete: server-only (denied to all client SDKs; served via verified Developer/Privacy backend APIs)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isResourceOwner() {
+      return isAuthenticated()
+        && resource.data.ownerId is string
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    // Researcher-owned workflows: client reads own docs via realtime onSnapshot;
+    // all state transitions, scientific computations, and checkpoint mutations are server-verified via firebase-admin.
+    match /comparisons/{comparisonId} {
+      allow get, list: if isResourceOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /datasets/{datasetId} {
+      allow get, list: if isResourceOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /cell_profiles/{profileId} {
+      allow get, list: if isResourceOwner();
+      allow create, update, delete: if false;
+    }
+
+    match /privacy_grants/{grantId} {
+      allow get, list: if isResourceOwner();
+      allow create, update, delete: if false;
+    }
+
+    // Track B Developer Monitoring, Optimization Proposals, Config Versions & Security Audit Logs:
+    // Strictly isolated to backend Admin SDK + Developer RBAC API endpoints (zero direct client SDK access).
+    match /decision_events/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /optimization_suggestions/{suggestionId} {
+      allow read, write: if false;
+    }
+
+    match /configuration_versions/{versionId} {
+      allow read, write: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow read, write: if false;
+    }
+
+    // Default deny for any undeclared path
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
