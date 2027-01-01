@@ -10,8 +10,8 @@ process.env.UCCA_TEST_STORE = 'memory';
 
 import { createApp } from '../../server.js';
 import { resetTestDb } from '../../src_server/storage/store.js';
-import { inspectAndOptimizeDataset } from '../../src_server/optimization/engine.js';
-import { identifyCellCandidates } from '../../src_server/cell_selection/engine.js';
+import { inferGroupFromSampleName, inspectAndOptimizeDataset } from '../../src_server/optimization/engine.js';
+import { computeGroupMeanExpression, identifyCellCandidates, labelsMatchOntology } from '../../src_server/cell_selection/engine.js';
 import { assessComparability, buildAndValidateComparisonPlan, resolveComparisonTargets } from '../../src_server/planning/engine.js';
 import {
   benjaminiHochberg,
@@ -697,3 +697,296 @@ describe('6. UCCA v1.1 Upgrade: MSigDB Hallmark 50, Custom .gmt, Permutation GSE
     assert.equal(emptyComm.interactions.length, 0);
   });
 });
+
+describe('7. Cell Classification Root-Cause Audit Regression Suite (11 Cases)', () => {
+  it('Case 1 (S1 / A1): classifies homogeneous single-population T cell dataset via AUCell rank-percentile without false K-means splitting', () => {
+    const header = [
+      'cell_id', 'CD3D', 'CD3E', 'CD3G', 'IL7R', 'TCF7', 'TRAC',
+      'MS4A1', 'CD79A', 'LYZ', 'S100A8', 'CD14', 'COL1A1', 'EPCAM', 'PECAM1',
+      'ACTB', 'GAPDH', 'RPL13A', 'B2M', 'TBP', 'HPRT1', 'UBC', 'GUSB', 'PPIA', 'YWHAZ',
+    ];
+    const rows = [header.join(',')];
+    for (let i = 1; i <= 12; i += 1) {
+      const jitter = (i % 3) - 1;
+      rows.push([
+        `Cell_${String(i).padStart(2, '0')}`,
+        180 + jitter * 8, 165 + jitter * 7, 140 + jitter * 6, 150 + jitter * 6, 125 + jitter * 5, 135 + jitter * 5,
+        1, 0, 1, 0, 0, 0, 1, 0,
+        95 + jitter * 4, 85 + jitter * 4, 60 + jitter * 3, 55 + jitter * 3,
+        22 + jitter, 18 + jitter, 20 + jitter, 14 + jitter, 16 + jitter, 15 + jitter,
+      ].join(','));
+    }
+    const opt = inspectAndOptimizeDataset({ filename: 'pure_t_cells.csv', buffer: Buffer.from(rows.join('\n')) });
+    assert.equal(opt.detectedModality, 'scrna_seq');
+    assert.equal(opt.standardizedData.unsupervisedClustering.applied, false);
+    assert.equal(Object.keys(opt.standardizedData.groupCounts).length, 1);
+
+    const ds = { id: 'ds_s1', name: 'pure_t_cells', ...opt };
+    const idRes = identifyCellCandidates({ datasets: [ds], selectionMode: 'AUTOMATIC' });
+    assert.equal(idRes.candidates.length, 1);
+    assert.equal(idRes.candidates[0].ontologyId, 'CL:0000084');
+    assert.equal(idRes.candidates[0].scoringMode, 'SINGLE_POPULATION_AUCELL_RANK');
+    assert.ok(idRes.candidates[0].proposedLabel.includes('T cell'));
+  });
+
+  it('Case 2 (A2a): preserves already log_normalized matrices without double-log transformation', () => {
+    const csv = [
+      'gene_symbol,T_1,T_2,T_3,B_1,B_2,B_3',
+      'CD3D,8.4,8.6,8.2,0.5,0.4,0.6',
+      'CD3E,8.1,7.9,8.3,0.3,0.5,0.4',
+      'IL7R,7.8,7.6,8.0,0.6,0.5,0.7',
+      'TCF7,7.2,7.4,7.1,0.4,0.3,0.5',
+      'MS4A1,0.4,0.3,0.5,8.7,8.5,8.9',
+      'CD79A,0.5,0.4,0.6,8.3,8.1,8.4',
+      'CD79B,0.3,0.5,0.4,7.9,8.0,7.8',
+      'BANK1,0.4,0.4,0.3,7.1,7.3,7.0',
+      'ACTB,9.1,9.0,9.2,9.1,9.2,9.0',
+      'GAPDH,9.5,9.4,9.6,9.5,9.6,9.4',
+    ].join('\n');
+    const opt = inspectAndOptimizeDataset({ filename: 'log_norm_tb.csv', buffer: Buffer.from(csv) });
+    assert.equal(opt.standardizedData.unitInfo.unit, 'log_normalized');
+
+    const expr = computeGroupMeanExpression(opt.standardizedData, opt.detectedModality);
+    assert.equal(expr.normalizationMethod, 'PRESERVED_LOG_NORMALIZED');
+    assert.ok(Math.abs(expr.groupMeans.T.CD3D - 8.4) < 0.05);
+
+    const ds = { id: 'ds_a2a', name: 'log_norm_tb', ...opt };
+    const idRes = identifyCellCandidates({ datasets: [ds], selectionMode: 'AUTOMATIC' });
+    const byKey = Object.fromEntries(idRes.candidates.map((c) => [c.sourceGroupKey, c]));
+    assert.equal(byKey.T.ontologyId, 'CL:0000084');
+    assert.equal(byKey.B.ontologyId, 'CL:0000236');
+  });
+
+  it('Case 3 (A2b): preserves negative values in z_score_or_log_ratio matrices without zero-truncation', () => {
+    const csv = [
+      'gene_symbol,PopT_1,PopT_2,PopT_3,PopB_1,PopB_2,PopB_3',
+      'CD3D,2.1,2.3,1.9,-1.8,-2.0,-1.7',
+      'CD3E,1.9,2.1,2.0,-1.9,-1.7,-1.8',
+      'IL7R,1.8,1.7,2.0,-1.6,-1.8,-1.5',
+      'MS4A1,-1.9,-2.1,-1.8,2.2,2.0,2.3',
+      'CD79A,-1.7,-1.8,-1.9,2.0,2.1,1.9',
+      'CD79B,-1.8,-1.6,-1.7,1.9,1.8,2.0',
+      'ACTB,0.05,-0.04,0.02,-0.02,0.04,-0.05',
+      'GAPDH,-0.03,0.02,0.01,0.03,-0.01,-0.02',
+    ].join('\n');
+    const opt = inspectAndOptimizeDataset({ filename: 'zscore_tb.csv', buffer: Buffer.from(csv) });
+    assert.equal(opt.standardizedData.unitInfo.unit, 'z_score_or_log_ratio');
+    assert.equal(opt.standardizedData.unitInfo.hasNegatives, true);
+
+    const expr = computeGroupMeanExpression(opt.standardizedData, opt.detectedModality);
+    assert.equal(expr.normalizationMethod, 'PRESERVED_SIGNED_SCALE');
+    assert.ok(expr.groupMeans.PopB.CD3D < -1.5, 'Negative z-scores must not be truncated to 0');
+
+    const ds = { id: 'ds_a2b', name: 'zscore_tb', ...opt };
+    const idRes = identifyCellCandidates({ datasets: [ds], selectionMode: 'AUTOMATIC' });
+    const byKey = Object.fromEntries(idRes.candidates.map((c) => [c.sourceGroupKey, c]));
+    assert.equal(byKey.PopT.ontologyId, 'CL:0000084');
+    assert.equal(byKey.PopB.ontologyId, 'CL:0000236');
+  });
+
+  it('Case 4 (A3): prevents Bulk composition-bias inversion on mouse_orthology_mismatch.csv via DESeq2 Median-of-Ratios', () => {
+    const buf = fs.readFileSync(path.join(FIXTURES, 'mouse_orthology_mismatch.csv'));
+    const opt = inspectAndOptimizeDataset({ filename: 'mouse_orthology_mismatch.csv', buffer: buf });
+    const expr = computeGroupMeanExpression(opt.standardizedData, opt.detectedModality);
+    assert.equal(expr.normalizationMethod, 'DESEQ2_MEDIAN_OF_RATIOS_LOG2');
+
+    const ds = { id: 'ds_a3', name: 'mouse_orthology_mismatch', ...opt };
+    const idRes = identifyCellCandidates({ datasets: [ds], selectionMode: 'AUTOMATIC' });
+    const byKey = Object.fromEntries(idRes.candidates.map((c) => [c.sourceGroupKey, c]));
+
+    assert.equal(byKey.Mouse_Ctrl.ontologyId, null, 'Unchanged Cd3d in Mouse_Ctrl must NOT falsely invert into a T cell call');
+    assert.equal(byKey.Mouse_Ctrl.entityLevel, 'EXPERIMENTAL_GROUP');
+    assert.equal(byKey.Mouse_Treat.entityLevel, 'EXPERIMENTAL_GROUP');
+    assert.equal(byKey.Mouse_Treat.enrichedStateAnnotation?.ontologyId, 'GO:0060337');
+  });
+
+  it('Case 5 (S3): rejects 2% random noise between identical cohorts with zero false-positive cell-type calls', () => {
+    const csv = [
+      'gene_symbol,GrpA_1,GrpA_2,GrpA_3,GrpB_1,GrpB_2,GrpB_3',
+      'CD3D,100,102,99,101,103,100',
+      'CD3E,110,108,112,111,109,113',
+      'IL7R,90,91,89,92,90,91',
+      'MS4A1,120,122,119,118,121,119',
+      'CD79A,130,128,131,129,127,130',
+      'LYZ,150,152,149,151,148,150',
+      'S100A8,140,141,139,142,139,140',
+      'ACTB,1000,1010,995,1005,998,1002',
+      'GAPDH,1200,1190,1210,1205,1195,1200',
+    ].join('\n');
+    const opt = inspectAndOptimizeDataset({ filename: 'noise_2pct.csv', buffer: Buffer.from(csv) });
+    const ds = { id: 'ds_s3', name: 'noise_2pct', ...opt };
+    const idRes = identifyCellCandidates({ datasets: [ds], selectionMode: 'AUTOMATIC' });
+    for (const c of idRes.candidates) {
+      assert.equal(c.ontologyId, null);
+      assert.equal(c.enrichedStateAnnotation, null);
+    }
+  });
+
+  it('Case 6 (S4): blocks single-gene hijack when only one marker (e.g. CD3D or LYZ) is spiked', () => {
+    const csv = [
+      'gene_symbol,Ctrl_1,Ctrl_2,Ctrl_3,Spike_1,Spike_2,Spike_3',
+      'CD3D,10,11,9,2500,2600,2450',
+      'CD3E,15,14,16,15,16,14',
+      'IL7R,20,19,21,20,21,19',
+      'TCF7,18,17,19,18,19,17',
+      'LYZ,500,510,490,25,24,26',
+      'S100A8,22,21,23,22,23,21',
+      'CD14,19,20,18,19,18,20',
+      'ACTB,1500,1520,1480,1510,1490,1505',
+      'GAPDH,1800,1790,1810,1805,1795,1800',
+    ].join('\n');
+    const opt = inspectAndOptimizeDataset({ filename: 'single_gene_hijack.csv', buffer: Buffer.from(csv) });
+    const ds = { id: 'ds_s4', name: 'single_gene_hijack', ...opt };
+    const idRes = identifyCellCandidates({ datasets: [ds], selectionMode: 'AUTOMATIC' });
+    for (const c of idRes.candidates) {
+      assert.equal(c.ontologyId, null, `Group ${c.sourceGroupKey} must not be hijacked by a single elevated marker`);
+    }
+  });
+
+  it('Case 7 (S5a): automatically clusters unlabeled cells_x_genes PBMC scRNA-seq (Cell_01..Cell_24) into T, B, Monocyte clusters', () => {
+    const raw = fs.readFileSync(path.join(FIXTURES, 'scrna_pbmc_subset.csv'), 'utf8').trim().split('\n');
+    const headers = raw[0].split(',');
+    const clusterIdx = headers.indexOf('cluster');
+    const unlabeledLines = [
+      headers.filter((_, idx) => idx !== clusterIdx).join(','),
+      ...raw.slice(1).map((line) => line.split(',').filter((_, idx) => idx !== clusterIdx).join(',')),
+    ];
+    const opt = inspectAndOptimizeDataset({
+      filename: 'unlabeled_pbmc_cells.csv',
+      buffer: Buffer.from(unlabeledLines.join('\n')),
+    });
+    assert.equal(opt.detectedModality, 'scrna_seq');
+    assert.equal(opt.standardizedData.unsupervisedClustering.applied, true);
+    assert.equal(opt.standardizedData.unsupervisedClustering.k, 3);
+    assert.ok(opt.standardizedData.unsupervisedClustering.silhouetteScore >= 0.45);
+
+    const ds = { id: 'ds_s5a', name: 'unlabeled_pbmc_cells', ...opt };
+    const idRes = identifyCellCandidates({ datasets: [ds], selectionMode: 'AUTOMATIC' });
+    assert.equal(idRes.candidates.length, 3);
+    const ontoSet = new Set(idRes.candidates.map((c) => c.ontologyId));
+    assert.ok(ontoSet.has('CL:0000084')); // T cell
+    assert.ok(ontoSet.has('CL:0000236')); // B cell
+    assert.ok(ontoSet.has('CL:0000576')); // Monocyte
+    assert.ok(idRes.candidates.every((c) => c.selectionOrigin === 'AUTOMATIC_UNSUPERVISED_CLUSTERING'));
+    assert.ok(idRes.candidates.every((c) => c.supportingEvidence.some((e) => e.summary.includes('自动无监督聚类结果'))));
+  });
+
+  it('Case 8 (S5b): automatically clusters unlabeled 10x barcode scRNA-seq (all n=1 barcode IDs) into 3 PBMC populations', () => {
+    const raw = fs.readFileSync(path.join(FIXTURES, 'scrna_pbmc_subset.csv'), 'utf8').trim().split('\n');
+    const headers = raw[0].split(',');
+    const clusterIdx = headers.indexOf('cluster');
+    const bases = ['A', 'C', 'G', 'T'];
+    const makeBarcode = (idx) => {
+      // Base-4 encoding of a deterministic 32-bit mixed integer guarantees 24 distinct 16-bp 10x barcodes
+      let v = ((idx * 2654435761) >>> 0) ^ 0x9e3779b9;
+      let bc = '';
+      for (let k = 0; k < 16; k += 1) {
+        bc += bases[v & 3];
+        v = (v >>> 2) ^ ((idx + k * 13) * 1664525);
+      }
+      return `${bc}-1`;
+    };
+    const barcodeLines = [
+      ['barcode', ...headers.slice(1).filter((_, idx) => idx + 1 !== clusterIdx)].join(','),
+      ...raw.slice(1).map((line, i) => {
+        const cols = line.split(',').filter((_, idx) => idx !== clusterIdx);
+        cols[0] = makeBarcode(i + 1);
+        return cols.join(',');
+      }),
+    ];
+    const opt = inspectAndOptimizeDataset({
+      filename: 'tenx_barcodes_unlabeled.csv',
+      buffer: Buffer.from(barcodeLines.join('\n')),
+    });
+    assert.equal(opt.detectedModality, 'scrna_seq');
+    assert.equal(opt.standardizedData.samples.length, 24);
+    assert.equal(opt.standardizedData.unsupervisedClustering.applied, true);
+    assert.equal(opt.standardizedData.unsupervisedClustering.k, 3);
+
+    const ds = { id: 'ds_s5b', name: 'tenx_barcodes_unlabeled', ...opt };
+    const idRes = identifyCellCandidates({ datasets: [ds], selectionMode: 'AUTOMATIC' });
+    const ontoSet = new Set(idRes.candidates.map((c) => c.ontologyId));
+    assert.ok(ontoSet.has('CL:0000084'));
+    assert.ok(ontoSet.has('CL:0000236'));
+    assert.ok(ontoSet.has('CL:0000576'));
+    assert.ok(idRes.candidates.every((c) => c.selectionOrigin === 'AUTOMATIC_UNSUPERVISED_CLUSTERING'));
+  });
+
+  it('Case 9 (S6): enforces word-boundary conflict detection ("Fibroblast" vs "B cell") and withholds conflicting ontologyId', () => {
+    const buf = fs.readFileSync(path.join(FIXTURES, 'scrna_pbmc_subset.csv'));
+    const opt = inspectAndOptimizeDataset({ filename: 'scrna_pbmc_subset.csv', buffer: buf });
+    const ds = { id: 'ds_s6', name: 'pbmc', ...opt };
+
+    // "Fibroblast" contains letter "b" — must still trigger conflict against "B cell" and NOT bind CL:0000236
+    const conflictRes = identifyCellCandidates({
+      datasets: [ds],
+      selectionMode: 'HYBRID',
+      manualTargets: [{ sourceGroupKey: 'Cluster_B', label: 'Fibroblast' }],
+    });
+    const clusterB = conflictRes.candidates.find((c) => c.sourceGroupKey === 'Cluster_B');
+    assert.equal(clusterB.conflictDetected, true);
+    assert.equal(clusterB.ontologyId, null, 'Conflicting ontologyId must NOT be silently bound');
+
+    // Valid alias "B lymphocyte" must match B cell without conflict and bind CL:0000236
+    const aliasRes = identifyCellCandidates({
+      datasets: [ds],
+      selectionMode: 'HYBRID',
+      manualTargets: [{ sourceGroupKey: 'Cluster_B', label: 'B lymphocyte' }],
+    });
+    const clusterBAlias = aliasRes.candidates.find((c) => c.sourceGroupKey === 'Cluster_B');
+    assert.equal(clusterBAlias.conflictDetected, false);
+    assert.equal(clusterBAlias.ontologyId, 'CL:0000236');
+    assert.equal(labelsMatchOntology('Fibroblast', { label: 'B cell', aliases: ['b lymphocyte'] }), false);
+  });
+
+  it('Case 10 (S7 & S8): parses prefix/middle donor sample names cleanly and does not misclassify single_replicate.csv Bulk as scRNA-seq', () => {
+    assert.equal(inferGroupFromSampleName('Donor1_Tumor'), 'Tumor');
+    assert.equal(inferGroupFromSampleName('Patient2_Normal'), 'Normal');
+    assert.equal(inferGroupFromSampleName('P01_Treated'), 'Treated');
+    assert.equal(inferGroupFromSampleName('Rep1_Ctrl'), 'Ctrl');
+    assert.equal(inferGroupFromSampleName('Tumor_Donor1_Rep2'), 'Tumor');
+    assert.equal(inferGroupFromSampleName('IFN_Treated_3'), 'IFN_Treated');
+
+    const csv = [
+      'gene_symbol,Donor1_Tumor,Donor2_Tumor,Patient1_Normal,Patient2_Normal',
+      'ISG15,520,540,40,45',
+      'ACTB,2100,2050,2080,2120',
+      'GAPDH,2600,2550,2590,2610',
+    ].join('\n');
+    const opt = inspectAndOptimizeDataset({ filename: 'single_replicate.csv', buffer: Buffer.from(csv) });
+    assert.equal(opt.detectedModality, 'bulk_rnaseq', 'Filename containing "single" must NOT override genes_x_samples Bulk modality');
+    assert.deepEqual(opt.standardizedData.groupCounts, { Tumor: 2, Normal: 2 });
+  });
+
+  it('Case 11 (S9): preserves Bulk EXPERIMENTAL_GROUP entityLevel isolation and yields DIRECTLY_COMPARABLE when only one cohort has enriched state', () => {
+    const csv = [
+      'gene_symbol,Baseline_1,Baseline_2,Baseline_3,ActiveIFN_1,ActiveIFN_2,ActiveIFN_3',
+      'ISG15,20,22,19,950,980,920',
+      'IFIT1,18,16,20,860,890,840',
+      'IFIT3,15,17,14,720,750,700',
+      'MX1,25,24,27,1100,1080,1150',
+      'OAS1,14,15,13,610,630,590',
+      'ACTB,2000,2040,1980,2010,2030,1990',
+      'GAPDH,2500,2480,2520,2490,2510,2505',
+      'RPL13A,1600,1620,1590,1610,1595,1605',
+      'B2M,1400,1380,1420,1395,1410,1405',
+      'TBP,420,410,430,415,425,418',
+      'HPRT1,380,390,375,385,378,388',
+      'UBC,900,910,895,905,890,912',
+    ].join('\n');
+    const opt = inspectAndOptimizeDataset({ filename: 'bulk_state_isolation.csv', buffer: Buffer.from(csv) });
+    const ds = { id: 'ds_s9', name: 'bulk_state_isolation', ...opt };
+    const idRes = identifyCellCandidates({ datasets: [ds], selectionMode: 'AUTOMATIC' });
+    const byKey = Object.fromEntries(idRes.candidates.map((c) => [c.sourceGroupKey, c]));
+
+    assert.equal(byKey.Baseline.entityLevel, 'EXPERIMENTAL_GROUP');
+    assert.equal(byKey.ActiveIFN.entityLevel, 'EXPERIMENTAL_GROUP');
+    assert.equal(byKey.Baseline.enrichedStateAnnotation, null);
+    assert.equal(byKey.ActiveIFN.enrichedStateAnnotation?.ontologyId, 'GO:0060337');
+
+    const targets = resolveComparisonTargets(idRes.candidates, [ds]);
+    const comp = assessComparability(targets, [ds]);
+    assert.equal(comp.overallClassification, 'DIRECTLY_COMPARABLE');
+  });
+});
+

@@ -1101,8 +1101,15 @@ export const ComparisonWizard: React.FC<{
                   <div className="row-between" style={{ marginBottom: 8 }}>
                     <div>
                       <strong>{c.sourceGroupKey}</strong>{' '}
-                      <span className="badge badge-blue">{c.selectionOrigin}</span>{' '}
+                      <span className={`badge ${c.selectionOrigin === 'AUTOMATIC_UNSUPERVISED_CLUSTERING' ? 'badge-amber' : 'badge-blue'}`}>
+                        {c.selectionOrigin === 'AUTOMATIC_UNSUPERVISED_CLUSTERING' ? '自动无监督聚类结果' : c.selectionOrigin}
+                      </span>{' '}
                       {c.ontologyId && <span className="badge badge-teal">{c.ontologyId}</span>}{' '}
+                      {c.enrichedStateAnnotation && (
+                        <span className="badge badge-slate" title={`Enriched biological state: ${c.enrichedStateAnnotation.label}`}>
+                          State: {c.enrichedStateAnnotation.ontologyId}
+                        </span>
+                      )}{' '}
                       <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                         n={c.observationCount} · confidence {Math.round(c.confidence * 100)}%
                       </span>

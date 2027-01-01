@@ -1,4 +1,5 @@
 import XLSX from 'xlsx';
+import { computePCA2D } from '../skills/stats.js';
 
 const DEFAULT_ALIASES = {
   gene_symbol: ['gene', 'gene_symbol', 'gene_name', 'symbol', 'hgnc_symbol', 'feature', 'feature_name', 'gene_id', 'ensembl_id', 'protein', 'protein_id', 'metabolite'],
@@ -226,12 +227,307 @@ function detectNumericScale(values) {
   };
 }
 
-function inferGroupFromSampleName(sampleName) {
-  // E.g. Control_1 -> Control, IFN_Treated_3 -> IFN_Treated, Tumor-A-rep2 -> Tumor-A
-  const cleaned = String(sampleName)
-    .replace(/([_-]?(rep|replicate|sample|s|r)?\d+)$/i, '')
-    .replace(/[_-]+$/, '');
-  return cleaned || sampleName;
+export function inferGroupFromSampleName(sampleName) {
+  // Handles:
+  // - Trailing replicate numbers: Control_1 -> Control, IFN_Treated_3 -> IFN_Treated, Tumor-A-rep2 -> Tumor-A
+  // - Leading donor/patient/replicate prefixes: Donor1_Tumor -> Tumor, Patient2_Normal -> Normal, P01_Treated -> Treated, Rep1_Ctrl -> Ctrl
+  // - Middle donor/replicate tags: Tumor_Donor1_Rep2 -> Tumor, Ctrl_P2_S1 -> Ctrl
+  const original = String(sampleName ?? '').trim();
+  if (!original) return original;
+
+  let cleaned = original;
+
+  // 1. Iteratively strip leading donor/patient/subject/sample/replicate ID prefixes when followed by a group token
+  const leadingIdRe =
+    /^(?:donor|patient|pat|subject|subj|sample|replicate|rep|batch|ind|indiv|p|s|r|d)[_-]?\d+[_-]+/i;
+  for (let i = 0; i < 3; i += 1) {
+    const next = cleaned.replace(leadingIdRe, '');
+    if (next && next !== cleaned && !/^\d+$/.test(next)) {
+      cleaned = next;
+    } else {
+      break;
+    }
+  }
+
+  // 2. Strip middle donor/patient/subject/sample/replicate tokens (e.g., Tumor_Donor1_Rep2 -> Tumor)
+  const middleIdRe =
+    /[_-]+(?:donor|patient|pat|subject|subj|sample|replicate|rep|batch|ind|indiv|p|s|r|d)[_-]?\d+(?=[_-]|$)/gi;
+  const withoutMiddle = cleaned.replace(middleIdRe, '');
+  if (withoutMiddle && !/^\d+$/.test(withoutMiddle)) {
+    cleaned = withoutMiddle;
+  }
+
+  // 3. Strip trailing replicate/sample/number suffix (e.g., Control_1 -> Control, Tumor-A-rep2 -> Tumor-A)
+  cleaned = cleaned
+    .replace(/([_-]?(?:rep|replicate|sample|donor|patient|pat|subj|subject|s|r|p)?\d+)$/i, '')
+    .replace(/^[_-]+|[_-]+$/g, '');
+
+  return cleaned || original;
+}
+
+function euclideanDist(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const d = a[i] - b[i];
+    sum += d * d;
+  }
+  return Math.sqrt(sum);
+}
+
+function runDeterministicKMeans(points, k, maxIter = 50) {
+  const n = points.length;
+  const dims = points[0].length;
+
+  // Deterministic farthest-first seeding starting from point farthest from global centroid
+  const globalMean = new Array(dims).fill(0);
+  for (let i = 0; i < n; i += 1) {
+    for (let d = 0; d < dims; d += 1) globalMean[d] += points[i][d] / n;
+  }
+
+  let firstIdx = 0;
+  let bestFirstDist = -1;
+  for (let i = 0; i < n; i += 1) {
+    const dist = euclideanDist(points[i], globalMean);
+    if (dist > bestFirstDist) {
+      bestFirstDist = dist;
+      firstIdx = i;
+    }
+  }
+
+  const chosen = [firstIdx];
+  const centroids = [points[firstIdx].slice()];
+
+  while (centroids.length < k) {
+    let nextIdx = -1;
+    let bestMinDist = -1;
+    for (let i = 0; i < n; i += 1) {
+      if (chosen.includes(i)) continue;
+      let minDist = Infinity;
+      for (const c of centroids) {
+        const dist = euclideanDist(points[i], c);
+        if (dist < minDist) minDist = dist;
+      }
+      if (minDist > bestMinDist) {
+        bestMinDist = minDist;
+        nextIdx = i;
+      }
+    }
+    if (nextIdx < 0) break;
+    chosen.push(nextIdx);
+    centroids.push(points[nextIdx].slice());
+  }
+
+  const assignments = new Array(n).fill(0);
+  for (let iter = 0; iter < maxIter; iter += 1) {
+    let changed = false;
+    for (let i = 0; i < n; i += 1) {
+      let bestC = 0;
+      let bestD = Infinity;
+      for (let c = 0; c < centroids.length; c += 1) {
+        const dist = euclideanDist(points[i], centroids[c]);
+        if (dist < bestD) {
+          bestD = dist;
+          bestC = c;
+        }
+      }
+      if (assignments[i] !== bestC) {
+        assignments[i] = bestC;
+        changed = true;
+      }
+    }
+
+    // Recompute centroids deterministically
+    const sums = Array.from({ length: centroids.length }, () => new Array(dims).fill(0));
+    const counts = new Array(centroids.length).fill(0);
+    for (let i = 0; i < n; i += 1) {
+      const c = assignments[i];
+      counts[c] += 1;
+      for (let d = 0; d < dims; d += 1) sums[c][d] += points[i][d];
+    }
+
+    for (let c = 0; c < centroids.length; c += 1) {
+      if (counts[c] > 0) {
+        for (let d = 0; d < dims; d += 1) centroids[c][d] = sums[c][d] / counts[c];
+      } else {
+        // Deterministically reassign empty centroid to the point farthest from its current centroid
+        let farIdx = 0;
+        let farDist = -1;
+        for (let i = 0; i < n; i += 1) {
+          const dist = euclideanDist(points[i], centroids[assignments[i]]);
+          if (dist > farDist) {
+            farDist = dist;
+            farIdx = i;
+          }
+        }
+        centroids[c] = points[farIdx].slice();
+        assignments[farIdx] = c;
+        changed = true;
+      }
+    }
+
+    if (!changed) break;
+  }
+
+  return assignments;
+}
+
+function computeSilhouetteScore(points, assignments, k) {
+  const n = points.length;
+  const membersByCluster = Array.from({ length: k }, () => []);
+  for (let i = 0; i < n; i += 1) {
+    membersByCluster[assignments[i]].push(i);
+  }
+  // Reject degenerate partitions with singleton or empty clusters
+  if (membersByCluster.some((m) => m.length < 2)) {
+    return -1;
+  }
+
+  let totalSil = 0;
+  for (let i = 0; i < n; i += 1) {
+    const ownCluster = assignments[i];
+    const ownMembers = membersByCluster[ownCluster];
+    let aSum = 0;
+    for (const j of ownMembers) {
+      if (j !== i) aSum += euclideanDist(points[i], points[j]);
+    }
+    const a = aSum / Math.max(1, ownMembers.length - 1);
+
+    let b = Infinity;
+    for (let c = 0; c < k; c += 1) {
+      if (c === ownCluster) continue;
+      const otherMembers = membersByCluster[c];
+      let bSum = 0;
+      for (const j of otherMembers) {
+        bSum += euclideanDist(points[i], points[j]);
+      }
+      const meanOther = bSum / otherMembers.length;
+      if (meanOther < b) b = meanOther;
+    }
+
+    const denom = Math.max(a, b);
+    const sil = denom > 1e-12 ? (b - a) / denom : 0;
+    totalSil += sil;
+  }
+
+  return totalSil / n;
+}
+
+function runAutoUnsupervisedClustering({ genes, samples, matrix, unitInfo }) {
+  const n = samples.length;
+  if (n < 6 || n > 250 || genes.length < 2) {
+    return { applied: false, reason: 'Sample count or feature count out of automatic clustering range.' };
+  }
+
+  const isPreTransformed =
+    unitInfo?.hasNegatives ||
+    ['log_normalized', 'z_score_or_log_ratio', 'signed_continuous'].includes(unitInfo?.unit);
+
+  // Build normalized cell-by-gene matrix respecting existing scale
+  const obsVectors = samples.map((_, idx) => {
+    if (isPreTransformed) {
+      return genes.map((g) => {
+        const v = matrix[g]?.[idx];
+        return Number.isFinite(v) ? v : 0;
+      });
+    }
+    let libSize = 0;
+    for (const g of genes) {
+      const v = matrix[g]?.[idx];
+      if (Number.isFinite(v) && v > 0) libSize += v;
+    }
+    const denom = libSize || 1;
+    return genes.map((g) => {
+      const v = matrix[g]?.[idx];
+      if (!Number.isFinite(v) || v <= 0) return 0;
+      return Math.log2((v / denom) * 1e4 + 1);
+    });
+  });
+
+  const pca = computePCA2D(obsVectors, samples, samples.map(() => 'Unlabeled'));
+  const pcaPoints = pca.points.map((pt) => [pt.pc1, pt.pc2]);
+
+  const maxK = Math.min(6, Math.floor(n / 2));
+  if (maxK < 2) {
+    return { applied: false, reason: 'Insufficient observations to evaluate k >= 2 clusters.' };
+  }
+
+  let bestK = 0;
+  let bestSil = -1;
+  let bestAssignments = null;
+
+  for (let k = 2; k <= maxK; k += 1) {
+    const assignments = runDeterministicKMeans(pcaPoints, k);
+    const sil = computeSilhouetteScore(pcaPoints, assignments, k);
+    if (sil > bestSil) {
+      bestSil = sil;
+      bestK = k;
+      bestAssignments = assignments;
+    }
+  }
+
+  // Require both strong geometric separation (Silhouette >= 0.45) and genuine multi-gene transcriptional divergence
+  // so homogeneous single-population scRNA-seq cohorts are never falsely split by isotropic noise.
+  if (!bestAssignments || bestSil < 0.45) {
+    return {
+      applied: false,
+      silhouetteScore: Math.round(Math.max(-1, bestSil) * 1000) / 1000,
+      reason: 'Population appears transcriptionally homogeneous (Silhouette < 0.45); preserved as single cohort.',
+    };
+  }
+
+  // Verify real biological separation: >= 2 genes must show inter-cluster mean spread >= 1.0 (log2/z-score units)
+  const clusterIndices = Array.from({ length: bestK }, () => []);
+  bestAssignments.forEach((c, idx) => clusterIndices[c].push(idx));
+
+  let divergentGeneCount = 0;
+  for (let gi = 0; gi < genes.length; gi += 1) {
+    let minCMean = Infinity;
+    let maxCMean = -Infinity;
+    for (let c = 0; c < bestK; c += 1) {
+      const idxs = clusterIndices[c];
+      let sum = 0;
+      for (const idx of idxs) sum += obsVectors[idx][gi];
+      const m = sum / Math.max(1, idxs.length);
+      if (m < minCMean) minCMean = m;
+      if (m > maxCMean) maxCMean = m;
+    }
+    if (maxCMean - minCMean >= 1.0) divergentGeneCount += 1;
+  }
+
+  if (divergentGeneCount < 2) {
+    return {
+      applied: false,
+      silhouetteScore: Math.round(bestSil * 1000) / 1000,
+      divergentGeneCount,
+      reason: 'Inter-cluster transcriptional effect size below threshold (< 2 genes with spread >= 1.0); preserved as single cohort.',
+    };
+  }
+
+  // Relabel clusters deterministically by first cell appearance order (AutoCluster_1..AutoCluster_k)
+  const remap = new Map();
+  let nextNum = 1;
+  const clusterLabels = bestAssignments.map((c) => {
+    if (!remap.has(c)) {
+      remap.set(c, `AutoCluster_${nextNum}`);
+      nextNum += 1;
+    }
+    return remap.get(c);
+  });
+
+  const sampleGroups = {};
+  samples.forEach((s, idx) => {
+    sampleGroups[s] = clusterLabels[idx];
+  });
+
+  return {
+    applied: true,
+    method: 'PCA (2D Jacobi) + Deterministic K-means (Silhouette-selected)',
+    k: bestK,
+    silhouetteScore: Math.round(bestSil * 1000) / 1000,
+    divergentGeneCount,
+    varianceExplainedPct: pca.varianceExplainedPct,
+    sampleGroups,
+  };
 }
 
 function mapColumnSemantics(headers, configAliases = DEFAULT_ALIASES) {
@@ -547,7 +843,9 @@ export function inspectAndOptimizeDataset({
     appliedStandardizations.push('Detected genes-by-samples orientation (expression/abundance matrix).');
   }
 
-  // Modality detection
+  const unitInfo = detectNumericScale(allNumericValues);
+
+  // Modality detection: driven by matrix orientation, dimensions, and sparsity — never raw filename substrings like "single" alone
   const lowerName = (filename || '').toLowerCase();
   let detectedModality = 'bulk_rnaseq';
   if (userAnnotations.modality) {
@@ -558,7 +856,11 @@ export function inspectAndOptimizeDataset({
     detectedModality = 'proteomics';
   } else if (lowerName.includes('metab')) {
     detectedModality = 'metabolomics';
-  } else if (isCellsByGenes || lowerName.includes('scrna') || lowerName.includes('pbmc') || lowerName.includes('single')) {
+  } else if (
+    isCellsByGenes ||
+    (samples.length >= 20 && unitInfo.sparsityPct >= 30) ||
+    ((lowerName.includes('scrna') || lowerName.includes('10x')) && samples.length >= 12)
+  ) {
     detectedModality = 'scrna_seq';
   } else {
     detectedModality = 'bulk_rnaseq';
@@ -568,7 +870,52 @@ export function inspectAndOptimizeDataset({
     ? { species: userAnnotations.species, taxonId: userAnnotations.species === 'Homo sapiens' ? 'NCBI:txid9606' : null, confidence: 1.0 }
     : detectSpeciesFromGenes(genes);
 
-  const unitInfo = detectNumericScale(allNumericValues);
+  // Preliminary group distribution check
+  const prelimGroupCounts = {};
+  for (const s of samples) {
+    const g = sampleGroups[s] || 'Unassigned';
+    prelimGroupCounts[g] = (prelimGroupCounts[g] || 0) + 1;
+  }
+  const prelimUniqueGroups = Object.keys(prelimGroupCounts).length;
+  const prelimMinSize = prelimUniqueGroups > 0 ? Math.min(...Object.values(prelimGroupCounts)) : 0;
+
+  // Automatic unsupervised clustering for unlabeled scRNA-seq matrices (no explicit group/cluster column)
+  let unsupervisedClustering = { applied: false };
+  const isUnlabeledScRna =
+    detectedModality === 'scrna_seq' &&
+    groupColIdx < 0 &&
+    !userAnnotations.sampleGroups &&
+    samples.length >= 6 &&
+    (prelimUniqueGroups === 1 || (prelimUniqueGroups >= Math.ceil(samples.length * 0.8) && prelimMinSize === 1));
+
+  if (isUnlabeledScRna) {
+    const clusterRes = runAutoUnsupervisedClustering({ genes, samples, matrix, unitInfo });
+    unsupervisedClustering = {
+      applied: clusterRes.applied,
+      method: clusterRes.method || 'PCA (2D Jacobi) + Deterministic K-means (Silhouette-selected)',
+      k: clusterRes.k || 1,
+      silhouetteScore: clusterRes.silhouetteScore ?? null,
+      divergentGeneCount: clusterRes.divergentGeneCount ?? 0,
+      varianceExplainedPct: clusterRes.varianceExplainedPct || null,
+      reason: clusterRes.reason || null,
+    };
+
+    if (clusterRes.applied && clusterRes.sampleGroups) {
+      sampleGroups = clusterRes.sampleGroups;
+      appliedStandardizations.push(
+        `No explicit cluster column found in scRNA-seq matrix; applied automatic unsupervised clustering (${clusterRes.method}, k=${clusterRes.k}, Silhouette=${clusterRes.silhouetteScore}).`
+      );
+      appliedTransformations.push(
+        `Assigned ${samples.length} unlabeled single cells into ${clusterRes.k} unsupervised clusters (AutoCluster_1..AutoCluster_${clusterRes.k}).`
+      );
+    } else if (prelimUniqueGroups >= Math.ceil(samples.length * 0.8) && prelimMinSize === 1) {
+      // Homogeneous unlabeled barcodes without sub-cluster structure -> treat as a single cell population
+      sampleGroups = Object.fromEntries(samples.map((s) => [s, 'SinglePopulation']));
+      appliedStandardizations.push(
+        `Unlabeled scRNA-seq barcodes appeared transcriptionally homogeneous (${clusterRes.reason}); grouped as single population cohort.`
+      );
+    }
+  }
 
   // Quality Control Metrics
   const groupCounts = {};
@@ -655,7 +1002,11 @@ export function inspectAndOptimizeDataset({
       : 'GOOD';
 
   const requiresConfirmation =
-    uncertainMappings.length > 0 || speciesInfo.confidence < 0.7 || batchConfounded || minGroupSize < 2;
+    uncertainMappings.length > 0 ||
+    speciesInfo.confidence < 0.7 ||
+    batchConfounded ||
+    minGroupSize < 2 ||
+    Boolean(unsupervisedClustering.applied);
 
   return {
     detectedFormat,
@@ -669,6 +1020,7 @@ export function inspectAndOptimizeDataset({
       sampleBatches,
       groupCounts,
       unitInfo,
+      unsupervisedClustering,
       matrix,
     },
     optimizationReport: {
@@ -686,6 +1038,7 @@ export function inspectAndOptimizeDataset({
         columns: mappings.slice(0, 30),
         unitDetection: unitInfo,
       },
+      unsupervisedClustering,
       appliedStandardizations,
       appliedTransformations,
       warnings,
