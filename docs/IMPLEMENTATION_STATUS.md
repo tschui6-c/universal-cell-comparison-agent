@@ -33,3 +33,12 @@ Status legend: `NOT STARTED` | `IN PROGRESS` | `IMPLEMENTED` | `TESTED` | `BLOCK
 | Optional External LLM Semantic Mapper | `PENDING EXTERNAL CONFIGURATION` | Disabled by default per privacy-first design; local ontology/dictionary mapper active (`UCCA_EXT_LLM_*` + 3-tier whitelist grant required). |
 | S3-Compatible Object Storage | `PENDING EXTERNAL CONFIGURATION` | Local immutable SHA-256 storage active; S3/MinIO adapter configured via `UCCA_STORAGE_DRIVER=s3` + `S3_*`. |
 | R Bioconductor (`DESeq2`/`edgeR`) / `CellProfiler` / `Squidpy` | `PENDING EXTERNAL CONFIGURATION` | Self-hosted Docker container adapters included; live Cloud Run Starter Tier runs SciPy-cross-validated pure-algorithm statistical implementations. |
+
+---
+
+## Planned Enhancements & User Feedback Roadmap
+
+| Priority | Feature / Feedback Item | Target Modules | Status | Specification |
+| :--- | :--- | :--- | :--- | :--- |
+| **P1** | **Conditional Cross-Species 1:1 Ortholog Comparison (Ensembl BioMart / HCOP)** — Contextual Checkpoint 1 opt-in switch (rendered **only** when cross-species datasets detect verified 1:1 ortholog hits), transparent mapping-loss statistics, `COMPARABLE_WITH_ADJUSTMENT` upgrade, and within-species effect-size / pathway concordance mode | `src_server/optimization/`, `src_server/planning/engine.js`, `src/components/ComparisonWizard.tsx` | `PROPOSED` | [CROSS_SPECIES_ORTHOLOGY_FEEDBACK.md](./CROSS_SPECIES_ORTHOLOGY_FEEDBACK.md) |
+
