@@ -92,6 +92,13 @@ export const CELL_ONTOLOGY_MARKERS = [
     markers: ['MKI67', 'TOP2A', 'CDK1', 'CCNB1', 'PCNA', 'BIRC5', 'AURKB', 'MCM2'],
     lineage: 'Cell Cycle / Mitotic State',
   },
+  {
+    ontologyId: 'GO:0006915',
+    label: 'Pro-Apoptotic / Drug-Stress State',
+    entityLevel: 'CELL_STATE',
+    markers: ['CASP3', 'BAX', 'FAS', 'BID', 'APAF1', 'CDKN1A', 'GADD45A', 'BBC3', 'PMAIP1', 'ABCB1', 'ABCG2'],
+    lineage: 'Apoptosis & Drug-Response Stress State',
+  },
 ];
 
 function computeGroupMeanExpression(standardizedData) {

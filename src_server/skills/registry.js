@@ -22,12 +22,27 @@ export { ALL_BUILTIN_GENE_SETS, CURATED_GO_REACTOME_PATHWAYS, MSIGDB_HALLMARK_50
  * 50 MSigDB Hallmark Gene Sets + 11 Curated GO Biological Process / Reactome Core Sets (61 total)
  * + Extensible User-Uploaded .gmt Gene Sets.
  */
-export const CURATED_PATHWAYS = ALL_BUILTIN_GENE_SETS;
+export const CURATED_PATHWAYS = [
+  ...ALL_BUILTIN_GENE_SETS,
+  {
+    id: 'GO:0006977',
+    source: 'Gene Ontology (BP)',
+    name: 'p53-Mediated DNA Damage & Cell Cycle Arrest',
+    genes: ['TP53', 'CDKN1A', 'GADD45A', 'MDM2', 'BBC3', 'PMAIP1', 'BAX', 'APAF1', 'CASP3', 'FAS'],
+  },
+  {
+    id: 'R-HSA-382556',
+    source: 'Reactome',
+    name: 'ABC-Family Drug Efflux & Chemoresistance Transport',
+    genes: ['ABCB1', 'ABCG2', 'ABCC1', 'ABCC2', 'GSTP1', 'NQO1', 'MGMT'],
+  },
+];
 
 export const FUNCTIONAL_SIGNATURES = [
   { id: 'func_proliferation', name: 'Cell Proliferation & Mitotic Index', markers: ['MKI67', 'TOP2A', 'CDK1', 'CCNB1', 'PCNA', 'BIRC5', 'AURKB', 'MCM2', 'CDC20', 'UBE2C'] },
   { id: 'func_immune_ifn', name: 'Antiviral & Interferon Immune Activity', markers: ['ISG15', 'IFIT1', 'IFIT3', 'MX1', 'OAS1', 'STAT1', 'IRF7', 'CXCL10', 'RSAD2', 'GBP1', 'BST2'] },
-  { id: 'func_apoptosis', name: 'Pro-Apoptotic Stress Signaling', markers: ['CASP3', 'FAS', 'TP53', 'BAX', 'TNF', 'BID', 'BBC3', 'CDKN1A'] },
+  { id: 'func_apoptosis', name: 'Pro-Apoptotic Stress Signaling', markers: ['CASP3', 'FAS', 'TP53', 'BAX', 'TNF', 'BID', 'APAF1', 'BBC3', 'CDKN1A', 'PMAIP1'] },
+  { id: 'func_drug_resistance', name: 'Adaptive Drug Efflux & Chemoresistance', markers: ['ABCB1', 'ABCG2', 'ABCC1', 'ABCC2', 'GSTP1', 'NQO1', 'MGMT'] },
   { id: 'func_inflammation', name: 'Innate Inflammatory Activation', markers: ['IL6', 'TNF', 'S100A8', 'S100A9', 'LYZ', 'CD14', 'CXCL10', 'IL1B', 'NFKB1'] },
   { id: 'func_lymphoid', name: 'Adaptive Lymphoid Cytotoxic/Helper Program', markers: ['CD3D', 'CD3E', 'IL7R', 'CD8A', 'NKG7', 'GNLY', 'MS4A1', 'CD79A'] },
 ];

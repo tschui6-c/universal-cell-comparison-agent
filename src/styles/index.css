@@ -651,9 +651,142 @@ table.data-table tr:hover td {
   }
 }
 
+/* =========================================================================
+ * Interactive Onboarding Modal & 7-Step Spotlight Walkthrough
+ * ========================================================================= */
+.onboarding-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.54);
+  backdrop-filter: blur(3px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  z-index: 1100;
+}
+
+.onboarding-modal {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+  max-width: 600px;
+  width: 100%;
+  padding: 24px 26px;
+}
+
+.onboarding-case-box {
+  background: var(--accent-teal-soft);
+  border: 1px solid rgba(15, 118, 110, 0.24);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.onboarding-steps-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+
+.spotlight-mask {
+  position: fixed;
+  background: rgba(15, 23, 42, 0.48);
+  z-index: 1000;
+  transition: all 0.22s ease;
+}
+
+.spotlight-ring {
+  position: fixed;
+  border: 2.5px solid var(--accent-teal);
+  border-radius: 10px;
+  box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.24), 0 0 22px rgba(15, 118, 110, 0.35);
+  pointer-events: none;
+  z-index: 1001;
+  transition: all 0.22s ease;
+  animation: uccaSpotlightPulse 2s infinite;
+}
+
+@keyframes uccaSpotlightPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.22), 0 0 18px rgba(15, 118, 110, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(15, 118, 110, 0.34), 0 0 28px rgba(15, 118, 110, 0.48);
+  }
+}
+
+.tour-coach-card {
+  background: var(--bg-surface);
+  border: 1.5px solid var(--accent-teal);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.22);
+}
+
+.tour-progress-track {
+  height: 4px;
+  background: var(--bg-subtle);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.tour-progress-fill {
+  height: 100%;
+  background: var(--accent-teal);
+  transition: width 0.25s ease;
+}
+
+.tour-sci-tip {
+  background: var(--bg-subtle);
+  border-left: 3px solid var(--accent-teal);
+  border-radius: 4px;
+  padding: 7px 10px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.tour-icon-btn {
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--ink-muted);
+  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.tour-icon-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.tour-banner {
+  background: var(--accent-teal-soft);
+  border: 1px solid rgba(15, 118, 110, 0.28);
+  border-radius: var(--radius-sm);
+  padding: 9px 14px;
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  color: var(--ink-primary);
+}
+
 @media print {
   .sidebar,
-  .no-print {
+  .no-print,
+  .onboarding-backdrop,
+  .tour-overlay {
     display: none !important;
   }
   .app-shell {

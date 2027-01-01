@@ -3,6 +3,7 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import {
   Activity,
+  Compass,
   Cpu,
   Database,
   ExternalLink,
@@ -31,6 +32,7 @@ import { ComparisonWizard } from './components/ComparisonWizard';
 import { ReportViewer } from './components/ReportViewer';
 import { PrivacySettingsView } from './components/PrivacySettingsView';
 import { DeveloperDashboard } from './components/DeveloperDashboard';
+import { ONBOARDING_STORAGE_KEY, OnboardingWelcomeModal } from './components/SpotlightTour';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
@@ -48,6 +50,32 @@ export const App: React.FC = () => {
   const [selectedComparison, setSelectedComparison] = useState<ComparisonRecord | null>(null);
   const [selectedReport, setSelectedReport] = useState<{ id?: string; report: any; isSandbox?: boolean } | null>(null);
   const [sandboxLoading, setSandboxLoading] = useState(false);
+
+  // First-visit Welcome Modal & 7-Step Spotlight Walkthrough state
+  const [welcomeOpen, setWelcomeOpen] = useState<boolean>(() => {
+    try {
+      return !window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
+    } catch {
+      return true;
+    }
+  });
+  const [tourActive, setTourActive] = useState<boolean>(false);
+
+  const dismissWelcome = () => {
+    setWelcomeOpen(false);
+    try {
+      window.localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
+    } catch {
+      // Ignore storage errors in restricted iframes
+    }
+  };
+
+  const launchSpotlightTour = () => {
+    dismissWelcome();
+    setSelectedComparison(null);
+    setActiveTab('new_comparison');
+    setTourActive(true);
+  };
 
   // Load public system overview
   const refreshOverview = async () => {
@@ -249,6 +277,14 @@ export const App: React.FC = () => {
             >
               <Shield size={16} /> Privacy Settings
             </button>
+            <button
+              type="button"
+              id="nav-guided-tour"
+              className={`nav-btn ${tourActive ? 'active' : ''}`}
+              onClick={launchSpotlightTour}
+            >
+              <Compass size={16} /> Interactive Guide / 实战演练
+            </button>
           </nav>
         </div>
 
@@ -322,16 +358,22 @@ export const App: React.FC = () => {
                   Modular, privacy-aware bioinformatics analysis platform. Compare cells, cell populations, clusters, cell states, and experimental cohorts with deterministic statistics, Cell Ontology verification, and reproducible 16-section reports.
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  setSelectedComparison(null);
-                  setActiveTab('new_comparison');
-                }}
-              >
-                <PlusCircle size={16} /> Start New Comparison
-              </button>
+              <div className="row-gap">
+                <button type="button" className="btn" onClick={launchSpotlightTour}>
+                  <Compass size={16} /> 7 步肿瘤用药交互演练
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setTourActive(false);
+                    setSelectedComparison(null);
+                    setActiveTab('new_comparison');
+                  }}
+                >
+                  <PlusCircle size={16} /> Start New Comparison
+                </button>
+              </div>
             </div>
 
             {/* Overview KPI Cards */}
@@ -493,6 +535,10 @@ export const App: React.FC = () => {
           <ComparisonWizard
             overview={overview}
             initialComparison={selectedComparison}
+            isSignedIn={Boolean(user)}
+            tourActive={tourActive}
+            onExitTour={() => setTourActive(false)}
+            onStartTour={launchSpotlightTour}
             onComparisonUpdated={(cmp) => setSelectedComparison(cmp)}
           />
         )}
@@ -634,6 +680,13 @@ export const App: React.FC = () => {
         {/* TAB 6: DEVELOPER MONITORING CONSOLE */}
         {activeTab === 'developer' && <DeveloperDashboard isSignedIn={Boolean(user)} />}
       </main>
+
+      <OnboardingWelcomeModal
+        open={welcomeOpen}
+        isSignedIn={Boolean(user)}
+        onStartTour={launchSpotlightTour}
+        onDismiss={dismissWelcome}
+      />
     </div>
   );
 };

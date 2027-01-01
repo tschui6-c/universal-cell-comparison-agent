@@ -267,8 +267,10 @@ export function createApp() {
       return res.json({
         sandboxMode: true,
         benchmark: loaded.meta,
+        dataset: { ...dsObj, standardizedData: undefined },
         optimizationReport: opt.optimizationReport,
         candidates: idResult.candidates,
+        targets: resolvedTargets,
         plan,
         differentialExpression: primaryDe,
         pathwayEnrichment,

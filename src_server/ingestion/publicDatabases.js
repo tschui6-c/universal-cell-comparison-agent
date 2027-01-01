@@ -67,6 +67,16 @@ export const CONNECTOR_CATALOG = [
 
 export const BUILTIN_BENCHMARKS = [
   {
+    id: 'tumor_drug_response',
+    name: 'Clinical Oncology Bulk RNA-seq: Drug-Treated vs Untreated Tumor Cells (Human, n=4/group)',
+    filename: 'tumor_drug_response.csv',
+    modality: 'bulk_rnaseq',
+    species: 'Homo sapiens',
+    description:
+      'Clinical translational 44-gene tumor drug-response matrix (4 Untreated vs 4 DrugTreated replicates) capturing cell-cycle arrest (MKI67/TOP2A/CDK1), p53/apoptosis activation (CASP3/BAX/CDKN1A), ABC drug-efflux resistance (ABCB1/ABCG2/ABCC1), and stable housekeeping controls.',
+    sourceProvenance: 'UCCA Clinical Oncology Reference Benchmark v1.0',
+  },
+  {
     id: 'bulk_interferon_response',
     name: 'Bulk RNA-seq: Interferon-Stimulated vs Control (Human, n=4/group)',
     filename: 'bulk_interferon_response.csv',

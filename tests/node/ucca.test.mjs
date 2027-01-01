@@ -531,6 +531,39 @@ describe('5. End-to-End REST API, Checkpoints, Tenant Isolation & Developer Gove
     assert.equal(rbRes.status, 200);
     assert.equal(rbRes.json.configurationVersion.versionTag, 'v1.0.0');
   });
+
+  it('serves unauthenticated clinical oncology drug-response sandbox walkthrough with verified proliferation, apoptosis, and chemoresistance signals', async () => {
+    const res = await req('POST', '/api/v1/sandbox/benchmark-preview', {
+      body: { benchmarkId: 'tumor_drug_response' },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.sandboxMode, true);
+    assert.equal(res.json.dataset.standardizedData, undefined);
+    assert.equal(res.json.candidates.length, 2);
+    assert.equal(res.json.plan.comparability.overallClassification, 'DIRECTLY_COMPARABLE');
+    assert.equal(Object.keys(res.json.report.sections).length, 16);
+
+    const byGene = Object.fromEntries(res.json.differentialExpression.genes.map((g) => [g.gene, g]));
+    assert.equal(byGene.CDKN1A.direction, 'UP');
+    assert.ok(byGene.CDKN1A.log2FoldChange > 2.5);
+    assert.equal(byGene.ABCB1.direction, 'UP');
+    assert.ok(byGene.ABCB1.log2FoldChange > 2.5);
+    assert.equal(byGene.CASP3.direction, 'UP');
+    assert.equal(byGene.MKI67.direction, 'DOWN');
+    assert.ok(byGene.MKI67.log2FoldChange < -2.0);
+    assert.equal(byGene.ACTB.direction, 'NS');
+    assert.ok(Math.abs(byGene.ACTB.log2FoldChange) < 0.1);
+
+    const sigPwIds = new Set(res.json.pathwayEnrichment.pathways.filter((p) => p.significant).map((p) => p.pathwayId));
+    assert.ok(sigPwIds.has('R-HSA-1640170'));
+    assert.ok(sigPwIds.has('HALLMARK_APOPTOSIS'));
+    assert.ok(sigPwIds.has('HALLMARK_P53_PATHWAY'));
+    assert.ok(sigPwIds.has('GO:0006977'));
+    const effluxPw = res.json.pathwayEnrichment.pathways.find((p) => p.pathwayId === 'R-HSA-382556');
+    assert.ok(effluxPw && effluxPw.significantOverlapCount === 7 && effluxPw.enrichmentScore > 0.7);
+    const drugResMod = res.json.functionalComparison.modules.find((m) => m.id === 'func_drug_resistance');
+    assert.ok(drugResMod && drugResMod.meanLog2FC > 2.0);
+  });
 });
 
 describe('6. UCCA v1.1 Upgrade: MSigDB Hallmark 50, Custom .gmt, Permutation GSEA NES & 5 New Scientific Skills', () => {

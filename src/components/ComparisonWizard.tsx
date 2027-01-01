@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Compass,
   Database,
   FileUp,
   Globe,
@@ -13,6 +14,7 @@ import { apiRequest } from '../lib/api';
 import { ComparisonRecord, DatasetRecord, SystemOverview } from '../types/ucca';
 import { OrchestratorStateTrack } from './ScientificCharts';
 import { ReportViewer } from './ReportViewer';
+import { SpotlightOverlay, TourStepConfig } from './SpotlightTour';
 
 const STEPS = [
   { num: 1, title: 'Objective' },
@@ -34,24 +36,40 @@ const ENTITY_LEVELS = [
   'INDIVIDUAL_CELL',
 ];
 
+const ONCOLOGY_DEMO_BENCHMARK_ID = 'tumor_drug_response';
+const ONCOLOGY_DEMO_TITLE = 'Clinical Oncology Drug-Response: Drug-Treated vs Untreated Tumor Cells';
+const ONCOLOGY_DEMO_OBJECTIVE =
+  'Compare Bulk RNA-seq gene expression, cell-cycle arrest (MKI67/TOP2A/CDK1), p53/apoptosis activation (CDKN1A/CASP3/BAX), and adaptive ABC drug-efflux resistance (ABCB1/ABCG2/ABCC1) between drug-treated and untreated human tumor replicates (n=4/group).';
+
 export const ComparisonWizard: React.FC<{
   overview: SystemOverview | null;
   initialComparison?: ComparisonRecord | null;
+  isSignedIn?: boolean;
+  tourActive?: boolean;
+  onExitTour?: () => void;
+  onStartTour?: () => void;
   onComparisonUpdated: (cmp: ComparisonRecord) => void;
-}> = ({ overview, initialComparison = null, onComparisonUpdated }) => {
+}> = ({
+  overview,
+  initialComparison = null,
+  isSignedIn = false,
+  tourActive = false,
+  onExitTour,
+  onStartTour,
+  onComparisonUpdated,
+}) => {
   const [step, setStep] = useState<number>(initialComparison ? Math.min(7, Math.max(1, initialComparison.stageIndex || 1)) : 1);
   const [comparison, setComparison] = useState<ComparisonRecord | null>(initialComparison);
   const [attachedDatasets, setAttachedDatasets] = useState<DatasetRecord[]>([]);
+  const [sandboxTourMode, setSandboxTourMode] = useState<boolean>(false);
+  const [sandboxPayload, setSandboxPayload] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   // Step 1 form
-  const [title, setTitle] = useState(initialComparison?.title || 'Interferon-Stimulated vs Control Human Cells');
-  const [objective, setObjective] = useState(
-    initialComparison?.researchObjective ||
-      'Compare gene expression, pathway activation, and functional cell states between interferon-treated and untreated control replicates, verifying statistical robustness and comparability.'
-  );
+  const [title, setTitle] = useState(initialComparison?.title || ONCOLOGY_DEMO_TITLE);
+  const [objective, setObjective] = useState(initialComparison?.researchObjective || ONCOLOGY_DEMO_OBJECTIVE);
   const [selectionMode, setSelectionMode] = useState<'MANUAL' | 'AUTOMATIC' | 'HYBRID'>(initialComparison?.selectionMode || 'HYBRID');
   const [privacyTier, setPrivacyTier] = useState<'USER_LOCAL' | 'INSTITUTION_SERVER' | 'PRIVATE_CLOUD' | 'EXTERNAL_SERVICE'>(
     initialComparison?.privacyTier || 'PRIVATE_CLOUD'
@@ -81,17 +99,64 @@ export const ComparisonWizard: React.FC<{
   const [disabledSkills, setDisabledSkills] = useState<string[]>([]);
   const [cp3Feedback, setCp3Feedback] = useState('');
 
+  // When Spotlight Guided Tour launches, reset wizard cleanly and auto-populate the clinical tumor drug-response example
+  useEffect(() => {
+    if (tourActive) {
+      setStep(1);
+      setComparison(null);
+      setAttachedDatasets([]);
+      setSandboxPayload(null);
+      setSandboxTourMode(!isSignedIn);
+      setTitle(ONCOLOGY_DEMO_TITLE);
+      setObjective(ONCOLOGY_DEMO_OBJECTIVE);
+      setSelectionMode('HYBRID');
+      setPrivacyTier('PRIVATE_CLOUD');
+      setErrorMsg(null);
+      setInfoMsg(
+        '交互式聚光灯演练已启动：已自动填入“临床肿瘤用药 vs 未用药（Bulk RNA-seq）”研究目标，请跟随高亮区域一步步体验真实分析流程。'
+      );
+    }
+  }, [tourActive, isSignedIn]);
+
   const syncComparison = (cmp: ComparisonRecord) => {
     setComparison(cmp);
-    onComparisonUpdated(cmp);
+    if (!sandboxTourMode) {
+      onComparisonUpdated(cmp);
+    }
   };
 
   // Step 1: Create comparison
-  const handleCreateComparison = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateComparison = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setBusy(true);
     setErrorMsg(null);
     try {
+      if (!isSignedIn && (tourActive || sandboxTourMode)) {
+        const now = new Date().toISOString();
+        const demoCmp: ComparisonRecord = {
+          id: `guided_oncology_${Date.now().toString(36)}`,
+          ownerId: 'guided-sandbox',
+          title,
+          researchObjective: objective,
+          selectionMode,
+          privacyTier,
+          state: 'CREATED',
+          stageIndex: 2,
+          datasetIds: [],
+          candidates: [],
+          targets: [],
+          checkpoints: [],
+          executionLogs: [{ timestamp: now, state: 'CREATED', message: 'Initialized Guided Oncology Drug-Response comparison.' }],
+          createdAt: now,
+          updatedAt: now,
+        };
+        setSandboxTourMode(true);
+        setComparison(demoCmp);
+        setInfoMsg('步骤 1 完成（免登录真实统计沙盒模式）！接下来请在步骤 2 挂载“临床肿瘤用药”参考矩阵。');
+        setStep(2);
+        return;
+      }
+
       const res = await apiRequest<{ comparison: ComparisonRecord }>('/api/v1/comparisons', {
         method: 'POST',
         body: { title, researchObjective: objective, selectionMode, privacyTier },
@@ -137,6 +202,39 @@ export const ComparisonWizard: React.FC<{
     setBusy(true);
     setErrorMsg(null);
     try {
+      if (sandboxTourMode) {
+        const preview = await apiRequest<any>('/api/v1/sandbox/benchmark-preview', {
+          method: 'POST',
+          body: { benchmarkId },
+          requireAuth: false,
+        });
+        setSandboxPayload(preview);
+        const ds: DatasetRecord = preview.dataset;
+        setAttachedDatasets([ds]);
+        const now = new Date().toISOString();
+        setComparison((prev) =>
+          prev
+            ? {
+                ...prev,
+                state: 'NEEDS_USER_INPUT',
+                stageIndex: 3,
+                datasetIds: [ds.id],
+                executionLogs: [
+                  ...(prev.executionLogs || []),
+                  {
+                    timestamp: now,
+                    state: 'OPTIMIZING_DATA',
+                    message: `Ingested "${ds.name}" (${ds.detectedFormat} / ${ds.detectedModality}, SHA-256 ${ds.sha256.slice(0, 12)}...).`,
+                  },
+                ],
+                updatedAt: now,
+              }
+            : prev
+        );
+        setInfoMsg(`已挂载真实肿瘤用药基准矩阵 "${ds.name}"（${preview.optimizationReport?.dimensions?.features} 基因 × ${preview.optimizationReport?.dimensions?.observations} 样本，QC: ${preview.optimizationReport?.qcMetrics?.qualityGrade}）。请点击右下角进入 Checkpoint 1 质控核验！`);
+        return;
+      }
+
       const res = await apiRequest<{ dataset: DatasetRecord; comparison: ComparisonRecord }>(
         `/api/v1/comparisons/${comparison.id}/datasets`,
         { method: 'POST', body: { benchmarkId, sensitivityTier: 'PUBLIC' } }
@@ -234,6 +332,37 @@ export const ComparisonWizard: React.FC<{
     setBusy(true);
     setErrorMsg(null);
     try {
+      if (sandboxTourMode && sandboxPayload) {
+        const initEdits: Record<string, any> = {};
+        for (const c of sandboxPayload.candidates || []) {
+          initEdits[c.candidateId] = {
+            label: c.proposedLabel,
+            entityLevel: c.entityLevel,
+            action: 'CONFIRM',
+            ontologyId: c.ontologyId,
+          };
+        }
+        setCandidateEdits(initEdits);
+        const now = new Date().toISOString();
+        setComparison((prev) =>
+          prev
+            ? {
+                ...prev,
+                state: 'NEEDS_USER_INPUT',
+                stageIndex: 4,
+                candidates: sandboxPayload.candidates || [],
+                executionLogs: [
+                  ...(prev.executionLogs || []),
+                  { timestamp: now, state: 'IDENTIFYING_TARGETS', message: `Confirmed Checkpoint 1 QC; identified ${(sandboxPayload.candidates || []).length} experimental groups (Untreated vs DrugTreated).` },
+                ],
+                updatedAt: now,
+              }
+            : prev
+        );
+        setStep(4);
+        return;
+      }
+
       await apiRequest(`/api/v1/comparisons/${comparison.id}/optimize-data`, {
         method: 'POST',
         body: { speciesOverride: speciesOverride || null, feedbackNote: cp1Feedback },
@@ -271,6 +400,28 @@ export const ComparisonWizard: React.FC<{
     setBusy(true);
     setErrorMsg(null);
     try {
+      if (sandboxTourMode && sandboxPayload) {
+        const now = new Date().toISOString();
+        setComparison((prev) =>
+          prev
+            ? {
+                ...prev,
+                state: 'VALIDATING_PLAN',
+                stageIndex: 5,
+                targets: sandboxPayload.targets || [],
+                plan: sandboxPayload.plan,
+                executionLogs: [
+                  ...(prev.executionLogs || []),
+                  { timestamp: now, state: 'VALIDATING_PLAN', message: `Targets confirmed; comparability=${sandboxPayload.plan?.comparability?.overallClassification}; routed applicable scientific Skills.` },
+                ],
+                updatedAt: now,
+              }
+            : prev
+        );
+        setStep(5);
+        return;
+      }
+
       const targetsPayload = (comparison.candidates || []).map((c: any) => {
         const ed = candidateEdits[c.candidateId] || {
           label: c.proposedLabel,
@@ -314,6 +465,45 @@ export const ComparisonWizard: React.FC<{
     setBusy(true);
     setErrorMsg(null);
     try {
+      if (sandboxTourMode && sandboxPayload) {
+        const t0 = new Date().toISOString();
+        setComparison((prev) =>
+          prev
+            ? {
+                ...prev,
+                state: 'EXECUTING',
+                stageIndex: 6,
+                executionLogs: [
+                  ...(prev.executionLogs || []),
+                  { timestamp: t0, state: 'EXECUTING', message: 'Running DESeq2 Median-of-Ratios + Welch t-test + BH-FDR + Leave-One-Out + Jacobi 2D PCA...' },
+                  { timestamp: t0, state: 'EXECUTING', message: 'Running Exact Hypergeometric ORA + Subramanian Pre-ranked ES across GO/Reactome oncology pathways...' },
+                ],
+                updatedAt: t0,
+              }
+            : prev
+        );
+        setStep(6);
+        await new Promise((r) => window.setTimeout(r, 650));
+        const t1 = new Date().toISOString();
+        setComparison((prev) =>
+          prev
+            ? {
+                ...prev,
+                state: 'COMPLETED',
+                stageIndex: 7,
+                report: sandboxPayload.report,
+                executionLogs: [
+                  ...(prev.executionLogs || []),
+                  { timestamp: t1, state: 'COMPLETED', message: 'Generated 16-section reproducible oncology drug-response report.' },
+                ],
+                updatedAt: t1,
+              }
+            : prev
+        );
+        setStep(7);
+        return;
+      }
+
       const confirmed = await apiRequest<{ comparison: ComparisonRecord }>(
         `/api/v1/comparisons/${comparison.id}/plan/confirm`,
         {
@@ -344,6 +534,119 @@ export const ComparisonWizard: React.FC<{
     setDisabledSkills((prev) => (prev.includes(skillId) ? prev.filter((id) => id !== skillId) : [...prev, skillId]));
   };
 
+  // Build contextual Spotlight tour step matching the current real wizard stage
+  const activeTourStep: TourStepConfig | null = (() => {
+    if (!tourActive) return null;
+    if (step === 1) {
+      return {
+        id: 'tour-step-1',
+        targetSelector: '[data-tour-id="tour-step-1-submit"]',
+        stepBadge: '演练步骤 1 / 7 · 研究目标与隐私边界',
+        progressPct: 14,
+        title: '已自动填入“临床肿瘤用药”研究目标',
+        body: '上方表单已预填好典型肿瘤药物对比问题（给药 vs 未用药，评估增殖抑制、p53 凋亡与 ABC 耐药外排）并默认锁定 Private Cloud 隐私边界。',
+        scientificTip: 'UCCA 不是通用聊天框，而是目标驱动的科研状态机：您先定下科学问题与隐私边界，后续每一步都会围绕它动态规划。',
+        actionHint: '点击高亮按钮初始化分析',
+        autoActionLabel: '帮我点这一步',
+      };
+    }
+    if (step === 2 && attachedDatasets.length === 0) {
+      return {
+        id: 'tour-step-2a',
+        targetSelector: '[data-tour-id="tour-step-2-benchmark"]',
+        stepBadge: '演练步骤 2 / 7 · 数据导入（挂载样本）',
+        progressPct: 28,
+        title: '一键挂载“临床肿瘤药物处理”真实矩阵',
+        body: '平时您可以在上方上传自己的 CSV/TSV/XLSX/H5AD 或安全 HTTPS 链接；本次演练我们直接点击高亮卡片，挂载 44 基因 × 8 样本的肿瘤用药数据。',
+        scientificTip: '原始文件入库时会自动计算 SHA-256 哈希不可变存证，并实时探测数据模态（Bulk vs scRNA）、物种与表达单位。',
+        actionHint: '点击卡片里的 Attach to Comparison',
+        autoActionLabel: '帮我挂载肿瘤数据',
+      };
+    }
+    if (step === 2 && attachedDatasets.length > 0) {
+      return {
+        id: 'tour-step-2b',
+        targetSelector: '[data-tour-id="tour-step-2-next"]',
+        stepBadge: '演练步骤 2 / 7 · 数据已入库',
+        progressPct: 40,
+        title: '数据已通过格式解析并完成 SHA-256 存证',
+        body: '下方表格已显示刚挂载的肿瘤用药矩阵（CSV / bulk_rnaseq / Homo sapiens / QC: GOOD）。现在点击高亮按钮进入第一道人工把关。',
+        scientificTip: 'UCCA 允许同时挂载多个数据集做联合对比；若跨物种未做同源映射，系统将在后续自动拦截防误算。',
+        actionHint: '点击高亮按钮进入 Checkpoint 1',
+        autoActionLabel: '进入 Checkpoint 1',
+      };
+    }
+    if (step === 3) {
+      return {
+        id: 'tour-step-3',
+        targetSelector: '[data-tour-id="tour-step-3-confirm"]',
+        stepBadge: '演练步骤 3 / 7 · QC Checkpoint 1',
+        progressPct: 54,
+        title: '人工核验数据质控（44 基因 · 8 样本 · 0% 缺失）',
+        body: '请看上方自动生成的质控卡片：系统已识别出物种为 Homo sapiens、单位为 raw_counts，且缺失率为 0%。确认无误后点击高亮按钮触发细胞分组识别。',
+        scientificTip: '任何表头语义不明或异常缺失都不会让 AI 偷偷猜，必须停在 Checkpoint 1 由研究者拍板。',
+        actionHint: '点击确认 Checkpoint 1',
+        autoActionLabel: '确认质控并识别分组',
+      };
+    }
+    if (step === 4) {
+      return {
+        id: 'tour-step-4',
+        targetSelector: '[data-tour-id="tour-step-4-confirm"]',
+        stepBadge: '演练步骤 4 / 7 · 细胞分组 Checkpoint 2',
+        progressPct: 68,
+        title: '确认对比目标：Untreated vs DrugTreated（各 n=4）',
+        body: '系统自动识别出两组实验队列（各 4 个生物学重复），并明确标注层级为 EXPERIMENTAL_GROUP。您平时可在此改名、剔除或做身份冲突检查。',
+        scientificTip: '严格区分 Bulk 重复样本（EXPERIMENTAL_GROUP）与单细胞（CELL_CLUSTER），避免把单细胞误当独立生物学重复。',
+        actionHint: '点击确认目标并生成分析计划',
+        autoActionLabel: '确认目标并生成计划',
+      };
+    }
+    if (step === 5) {
+      return {
+        id: 'tour-step-5',
+        targetSelector: '[data-tour-id="tour-step-5-execute"]',
+        stepBadge: '演练步骤 5 / 7 · 分析计划与隐私审批 CP3',
+        progressPct: 84,
+        title: '审阅动态路由的 Skills 与隐私放行状态',
+        body: '系统已判定本任务为 DIRECTLY_COMPARABLE，自动勾选 Bulk 差异表达、通路富集、功能代理与代谢对比，并如实把缺少数据的空间/显微模块标为 UNAVAILABLE。',
+        scientificTip: '点击执行后，云端引擎将实时运行 DESeq2 Median-of-Ratios + Welch t + BH-FDR + 留一法稳定性 + 超几何 ORA + Subramanian ES。',
+        actionHint: '点击审批并启动真实云端计算',
+        autoActionLabel: '启动真实统计计算',
+      };
+    }
+    if (step === 7 && comparison?.report) {
+      return {
+        id: 'tour-step-7',
+        targetSelector: '[data-tour-id="tour-step-7-report"]',
+        stepBadge: '演练步骤 7 / 7 · 16 章节可交互科研报告',
+        progressPct: 100,
+        title: '🎉 肿瘤用药真实计算完成！教您看懂核心结果',
+        body: '把鼠标悬停到下方火山图红蓝点上，可精读增殖抑制（MKI67/TOP2A ↓）、p53 凋亡激活（CDKN1A/CASP3 ↑）与耐药外排（ABCB1/ABCG2 ↑）及 100% LOO 稳定性；看家基因 ACTB/GAPDH 稳如磐石（log2FC ≈ 0）！',
+        scientificTip: '每条结论均严格区分统计结果、数据库注释、文献证据与间接推测（AI_HYPOTHESIS），点击右上角可一键导出 CSV 或打印 PDF。',
+        actionHint: '恭喜完成全部 7 步演练！',
+      };
+    }
+    return null;
+  })();
+
+  const handleTourAutoAction = () => {
+    if (busy) return;
+    if (step === 1) {
+      void handleCreateComparison();
+    } else if (step === 2 && attachedDatasets.length === 0) {
+      void handleLoadBenchmark(ONCOLOGY_DEMO_BENCHMARK_ID);
+    } else if (step === 2 && attachedDatasets.length > 0) {
+      setStep(3);
+    } else if (step === 3) {
+      void handleConfirmCheckpoint1();
+    } else if (step === 4) {
+      void handleConfirmCheckpoint2();
+    } else if (step === 5) {
+      void handleApproveAndExecute();
+    }
+  };
+
   return (
     <div>
       <div className="page-header">
@@ -353,13 +656,32 @@ export const ComparisonWizard: React.FC<{
             Objective-driven bioinformatics analysis with mandatory human-in-the-loop Checkpoints (QC, Cell Identity, Plan & Privacy).
           </p>
         </div>
-        {comparison && (
-          <div style={{ textAlign: 'right' }}>
-            <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{comparison.id}</div>
-            <span className="badge badge-teal">{comparison.state}</span>
-          </div>
-        )}
+        <div className="row-gap">
+          {!tourActive && onStartTour && (
+            <button type="button" className="btn btn-sm" onClick={onStartTour}>
+              <Compass size={14} /> 启动 7 步肿瘤用药演练
+            </button>
+          )}
+          {comparison && (
+            <div style={{ textAlign: 'right' }}>
+              <div className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{comparison.id}</div>
+              <span className="badge badge-teal">{comparison.state}</span>
+            </div>
+          )}
+        </div>
       </div>
+
+      {tourActive && (
+        <div className="tour-banner row-between no-print">
+          <span>
+            <strong>🔦 7 步聚光灯实战演练进行中</strong> · 案例：临床肿瘤给药 vs 未用药（Bulk RNA-seq，真实云端统计计算
+            {sandboxTourMode ? ' · 免登录沙盒模式' : ' · 已登录持久化模式'}）
+          </span>
+          <button type="button" className="btn btn-sm" onClick={() => onExitTour?.()}>
+            退出引导
+          </button>
+        </div>
+      )}
 
       {/* 7-Step Stepper */}
       <div className="wizard-stepper">
@@ -423,7 +745,7 @@ export const ComparisonWizard: React.FC<{
               </select>
             </div>
           </div>
-          <button type="submit" className="btn btn-primary" disabled={busy}>
+          <button type="submit" className="btn btn-primary" data-tour-id="tour-step-1-submit" disabled={busy}>
             {busy ? 'Initializing...' : 'Initialize Comparison & Continue to Data Input'}
           </button>
         </form>
@@ -483,7 +805,11 @@ export const ComparisonWizard: React.FC<{
             <h3 style={{ marginBottom: 10 }}>C. Load Real Reference Scientific Benchmark Datasets (Combined Input Supported)</h3>
             <div className="grid-3">
               {(overview?.benchmarks || []).map((bm) => (
-                <div key={bm.id} style={{ border: '1px solid var(--border-hairline)', borderRadius: 8, padding: 12 }}>
+                <div
+                  key={bm.id}
+                  data-tour-id={bm.id === ONCOLOGY_DEMO_BENCHMARK_ID ? 'tour-step-2-benchmark' : undefined}
+                  style={{ border: '1px solid var(--border-hairline)', borderRadius: 8, padding: 12 }}
+                >
                   <div className="row-between" style={{ marginBottom: 6 }}>
                     <span className="badge badge-blue">{bm.modality}</span>
                     <span className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{bm.species}</span>
@@ -573,6 +899,7 @@ export const ComparisonWizard: React.FC<{
               <button
                 type="button"
                 className="btn btn-primary"
+                data-tour-id="tour-step-2-next"
                 disabled={attachedDatasets.length === 0 || busy}
                 onClick={() => setStep(3)}
               >
@@ -708,7 +1035,13 @@ export const ComparisonWizard: React.FC<{
             <input id="cp1-fb" className="input" placeholder="Record any QC/mapping notes..." value={cp1Feedback} onChange={(e) => setCp1Feedback(e.target.value)} />
           </div>
 
-          <button type="button" className="btn btn-primary" onClick={handleConfirmCheckpoint1} disabled={busy}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            data-tour-id="tour-step-3-confirm"
+            onClick={handleConfirmCheckpoint1}
+            disabled={busy}
+          >
             <CheckCircle2 size={15} /> {busy ? 'Running Cell Identification...' : 'Confirm Checkpoint 1 & Identify Cells'}
           </button>
         </div>
@@ -814,7 +1147,13 @@ export const ComparisonWizard: React.FC<{
             <input id="cp2-fb" className="input" placeholder="Optional note stored in reusable Cell Profile history..." value={cp2Feedback} onChange={(e) => setCp2Feedback(e.target.value)} />
           </div>
 
-          <button type="button" className="btn btn-primary" onClick={handleConfirmCheckpoint2} disabled={busy}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            data-tour-id="tour-step-4-confirm"
+            onClick={handleConfirmCheckpoint2}
+            disabled={busy}
+          >
             <CheckCircle2 size={15} /> {busy ? 'Assessing Comparability & Planning...' : 'Confirm Targets & Build Comparison Plan'}
           </button>
         </div>
@@ -952,6 +1291,7 @@ export const ComparisonWizard: React.FC<{
               <button
                 type="button"
                 className="btn btn-primary"
+                data-tour-id="tour-step-5-execute"
                 disabled={!comparison.plan.validator.canExecute || busy}
                 onClick={handleApproveAndExecute}
               >
@@ -977,8 +1317,22 @@ export const ComparisonWizard: React.FC<{
 
       {/* STEP 7: RESULTS & 16-SECTION REPORT */}
       {step === 7 && comparison?.report && (
-        <ReportViewer comparisonId={comparison.id} report={comparison.report} />
+        <div data-tour-id="tour-step-7-report">
+          <ReportViewer
+            comparisonId={sandboxTourMode ? undefined : comparison.id}
+            report={comparison.report}
+            isSandbox={sandboxTourMode}
+          />
+        </div>
       )}
+
+      <SpotlightOverlay
+        activeStep={activeTourStep}
+        busy={busy}
+        isFinalStep={step === 7}
+        onAutoAction={step < 7 ? handleTourAutoAction : undefined}
+        onExit={() => onExitTour?.()}
+      />
     </div>
   );
 };
