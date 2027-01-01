@@ -128,34 +128,42 @@ export const ComparisonWizard: React.FC<{
   };
 
   // Step 1: Create comparison
+  const startSandboxComparison = (note?: string) => {
+    const now = new Date().toISOString();
+    const demoCmp: ComparisonRecord = {
+      id: `guided_oncology_${Date.now().toString(36)}`,
+      ownerId: 'guided-sandbox',
+      title,
+      researchObjective: objective,
+      selectionMode,
+      privacyTier,
+      state: 'CREATED',
+      stageIndex: 2,
+      datasetIds: [],
+      candidates: [],
+      targets: [],
+      checkpoints: [],
+      executionLogs: [{ timestamp: now, state: 'CREATED', message: 'Initialized Guided Oncology Drug-Response comparison.' }],
+      createdAt: now,
+      updatedAt: now,
+    };
+    setSandboxTourMode(true);
+    setComparison(demoCmp);
+    setErrorMsg(null);
+    setInfoMsg(
+      (note ? `${note} ` : '') +
+        '步骤 1 完成（免登录真实统计沙盒模式）！接下来请在步骤 2 挂载“临床肿瘤用药”参考矩阵。'
+    );
+    setStep(2);
+  };
+
   const handleCreateComparison = async (e?: React.FormEvent) => {
     e?.preventDefault();
     setBusy(true);
     setErrorMsg(null);
     try {
       if (!isSignedIn && (tourActive || sandboxTourMode)) {
-        const now = new Date().toISOString();
-        const demoCmp: ComparisonRecord = {
-          id: `guided_oncology_${Date.now().toString(36)}`,
-          ownerId: 'guided-sandbox',
-          title,
-          researchObjective: objective,
-          selectionMode,
-          privacyTier,
-          state: 'CREATED',
-          stageIndex: 2,
-          datasetIds: [],
-          candidates: [],
-          targets: [],
-          checkpoints: [],
-          executionLogs: [{ timestamp: now, state: 'CREATED', message: 'Initialized Guided Oncology Drug-Response comparison.' }],
-          createdAt: now,
-          updatedAt: now,
-        };
-        setSandboxTourMode(true);
-        setComparison(demoCmp);
-        setInfoMsg('步骤 1 完成（免登录真实统计沙盒模式）！接下来请在步骤 2 挂载“临床肿瘤用药”参考矩阵。');
-        setStep(2);
+        startSandboxComparison();
         return;
       }
 
@@ -167,7 +175,12 @@ export const ComparisonWizard: React.FC<{
       setInfoMsg(`Created comparison ${res.comparison.id}. Now attach files, secure HTTPS URLs, or reference benchmarks.`);
       setStep(2);
     } catch (err: any) {
-      setErrorMsg(err.message);
+      if (tourActive && err?.status === 401) {
+        // Guided tour must never dead-end on an auth issue: continue in the no-login sandbox.
+        startSandboxComparison('登录凭证暂不可用，演练已自动切换为免登录沙盒模式。');
+      } else {
+        setErrorMsg(err.message);
+      }
     } finally {
       setBusy(false);
     }

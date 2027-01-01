@@ -18,6 +18,38 @@ export function isDeveloperUser(user) {
   return false;
 }
 
+// Revocation / account-state errors that must always reject the request.
+const HARD_REJECT_CODES = new Set(['auth/id-token-revoked', 'auth/user-disabled', 'auth/user-not-found']);
+
+/**
+ * Verifies a Firebase ID token in two stages:
+ *  1. Cryptographic verification (signature, exp, aud = projectId, iss) using Google's public certs.
+ *     This never needs IAM permissions and is the actual security boundary.
+ *  2. Best-effort revocation check (requires Identity Toolkit admin access for the runtime service
+ *     account). In Starter Tier Cloud Run the default runtime identity may lack that permission,
+ *     which previously made EVERY signed-in request fail with INVALID_TOKEN. Now only a confirmed
+ *     revoked/disabled account rejects; infrastructure/permission errors are logged and tolerated.
+ */
+export async function verifyFirebaseIdToken(authClient, token) {
+  let decoded;
+  try {
+    decoded = await authClient.verifyIdToken(token, false);
+  } catch (err) {
+    console.warn('[auth] ID token signature verification failed:', err?.code || err?.message);
+    throw err;
+  }
+  try {
+    await authClient.verifyIdToken(token, true);
+  } catch (err) {
+    if (HARD_REJECT_CODES.has(err?.code)) {
+      console.warn('[auth] ID token rejected by revocation check:', err.code);
+      throw err;
+    }
+    console.warn('[auth] Revocation check unavailable, accepting verified token:', err?.code || err?.message);
+  }
+  return decoded;
+}
+
 async function verifyBearerToken(authHeader) {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return null;
@@ -58,7 +90,7 @@ async function verifyBearerToken(authHeader) {
   }
 
   const app = getAdminApp();
-  const decoded = await admin.auth(app).verifyIdToken(token, true);
+  const decoded = await verifyFirebaseIdToken(admin.auth(app), token);
   const email = decoded.email || '';
   const role =
     decoded.role === 'developer' || getDeveloperAllowlist().has(email.toLowerCase())
