@@ -40,10 +40,10 @@ export const OnboardingWelcomeModal: React.FC<{
         </div>
 
         <h2 id="ucca-welcome-title" style={{ marginBottom: 8 }}>
-          欢迎使用 UCCA — 3 分钟交互式实战演练
+          欢迎使用 UCCA — 3 分钟交互式实战演练（含深度思考推理）
         </h2>
         <p style={{ margin: '0 0 14px', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-          如果您是第一次打开本平台，系统将以一个最典型的<strong>临床肿瘤药物处理（Bulk RNA-seq）真实案例</strong>，通过<strong>聚光灯高亮（Spotlight）</strong>手把手带您走完 7 步分析全流程并现场跑出火山图、2D PCA 与通路富集报告。
+          如果您是第一次打开本平台，系统将以一个最典型的<strong>临床肿瘤药物处理（Bulk RNA-seq）真实案例</strong>，通过<strong>聚光灯高亮（Spotlight）</strong>手把手带您走完 8 步全流程：跑出火山图、2D PCA、通路富集，并进一步体验<strong>🧠 Deep Thinking 跨桥假说推理</strong>！
         </p>
 
         <div className="onboarding-case-box">
@@ -53,21 +53,21 @@ export const OnboardingWelcomeModal: React.FC<{
           </div>
           <ul style={{ margin: '0', paddingLeft: 18, fontSize: 12.5, color: 'var(--ink-secondary)', display: 'grid', gap: 4 }}>
             <li>
-              <strong>增殖抑制信号</strong>：细胞周期关键基因 <span className="mono">MKI67 / TOP2A / CDK1 / CCNB1</span> 显著下调
+              <strong>增殖抑制 &amp; 凋亡激活</strong>：<span className="mono">MKI67 / TOP2A</span> 下调，<span className="mono">CDKN1A / CASP3 / BAX</span> 显著上调
             </li>
             <li>
-              <strong>凋亡与 p53 激活</strong>：DNA 损伤与凋亡执行基因 <span className="mono">CDKN1A / CASP3 / BAX / TP53</span> 显著上调
+              <strong>耐药外排预警</strong>：ABC 药物外排泵 <span className="mono">ABCB1 / ABCG2</span> 上调（同时验证 <span className="mono">ACTB / GAPDH</span> 零偏移）
             </li>
             <li>
-              <strong>耐药外排预警</strong>：ABC 药物外排泵 <span className="mono">ABCB1 / ABCG2 / ABCC1</span> 适应性上调（同时验证看家基因 <span className="mono">ACTB / GAPDH</span> 零偏移）
+              <strong>🧠 深度思考隐藏推论</strong>：通过 Swanson <span className="mono">A → B → C</span> 跨桥从 <span className="mono">ABCB1</span> 自动推演出“跨界老药联用逆转耐药”与“衰老清除（Senolytic）”假说！
             </li>
           </ul>
         </div>
 
         <div className="onboarding-steps-preview">
-          <span>① 自动填目标</span>
+          <span>① 填目标</span>
           <span>→</span>
-          <span>② 挂载肿瘤矩阵</span>
+          <span>② 挂肿瘤表</span>
           <span>→</span>
           <span>③ 质控 CP1</span>
           <span>→</span>
@@ -77,13 +77,15 @@ export const OnboardingWelcomeModal: React.FC<{
           <span>→</span>
           <span>⑥ 云端实算</span>
           <span>→</span>
-          <span>⑦ 火山图/通路报告</span>
+          <span>⑦ 火山图/通路</span>
+          <span>→</span>
+          <span style={{ color: 'var(--accent-teal)' }}>⑧ 🧠深度思考</span>
         </div>
 
         <p style={{ margin: '10px 0 16px', fontSize: 12, color: 'var(--ink-muted)' }}>
           {isSignedIn
             ? '✅ 您已登录 Google 账号：本次演练将直接保存到您的个人对比历史中。'
-            : '🔓 无需登录即可体验：系统将调用云端真实统计引擎完成全流程交互演示（随时可从左侧栏重新启动）。'}
+            : '🔓 无需登录即可体验：系统将调用云端真实统计引擎完成全流程交互演示（随时可从左侧栏重新启动，或直接进入 Deep Thinking Lab 自由探索 AATF 等任意基因）。'}
         </p>
 
         <div className="row-between">
@@ -91,7 +93,7 @@ export const OnboardingWelcomeModal: React.FC<{
             跳过，先自己探索
           </button>
           <button type="button" id="btn-start-spotlight-tour" className="btn btn-primary" onClick={onStartTour}>
-            <Play size={15} /> 立即开始 7 步聚光灯交互演练
+            <Play size={15} /> 立即开始 8 步聚光灯交互演练
           </button>
         </div>
       </div>

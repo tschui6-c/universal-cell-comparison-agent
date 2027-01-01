@@ -63,6 +63,7 @@ export const ComparisonWizard: React.FC<{
   const [attachedDatasets, setAttachedDatasets] = useState<DatasetRecord[]>([]);
   const [sandboxTourMode, setSandboxTourMode] = useState<boolean>(false);
   const [sandboxPayload, setSandboxPayload] = useState<any>(null);
+  const [tourShowDeepThinking, setTourShowDeepThinking] = useState<boolean>(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -103,6 +104,7 @@ export const ComparisonWizard: React.FC<{
   useEffect(() => {
     if (tourActive) {
       setStep(1);
+      setTourShowDeepThinking(false);
       setComparison(null);
       setAttachedDatasets([]);
       setSandboxPayload(null);
@@ -113,7 +115,7 @@ export const ComparisonWizard: React.FC<{
       setPrivacyTier('PRIVATE_CLOUD');
       setErrorMsg(null);
       setInfoMsg(
-        '交互式聚光灯演练已启动：已自动填入“临床肿瘤用药 vs 未用药（Bulk RNA-seq）”研究目标，请跟随高亮区域一步步体验真实分析流程。'
+        '8 步交互式聚光灯演练已启动：已自动填入“临床肿瘤用药 vs 未用药（Bulk RNA-seq）”研究目标，请跟随高亮区域一步步体验真实计算与深度思考推理。'
       );
     }
   }, [tourActive, isSignedIn]);
@@ -615,16 +617,29 @@ export const ComparisonWizard: React.FC<{
         autoActionLabel: '启动真实统计计算',
       };
     }
-    if (step === 7 && comparison?.report) {
+    if (step === 7 && comparison?.report && !tourShowDeepThinking) {
       return {
         id: 'tour-step-7',
         targetSelector: '[data-tour-id="tour-step-7-report"]',
-        stepBadge: '演练步骤 7 / 7 · 16 章节可交互科研报告',
-        progressPct: 100,
-        title: '🎉 肿瘤用药真实计算完成！教您看懂核心结果',
+        stepBadge: '演练步骤 7 / 8 · 16 章节可交互科研报告',
+        progressPct: 88,
+        title: '肿瘤用药真实计算完成！先看火山图与通路富集',
         body: '把鼠标悬停到下方火山图红蓝点上，可精读增殖抑制（MKI67/TOP2A ↓）、p53 凋亡激活（CDKN1A/CASP3 ↑）与耐药外排（ABCB1/ABCG2 ↑）及 100% LOO 稳定性；看家基因 ACTB/GAPDH 稳如磐石（log2FC ≈ 0）！',
-        scientificTip: '每条结论均严格区分统计结果、数据库注释、文献证据与间接推测（AI_HYPOTHESIS），点击右上角可一键导出 CSV 或打印 PDF。',
-        actionHint: '恭喜完成全部 7 步演练！',
+        scientificTip: '看完基础统计还不够——点击右下角，让我们进一步进入第 8 步【🧠 深度思考】，挖掘隐藏跨桥假说！',
+        actionHint: '点击右侧按钮进入第 8 步深度思考',
+        autoActionLabel: '进入第 8 步：🧠 深度思考',
+      };
+    }
+    if (step === 7 && comparison?.report && tourShowDeepThinking) {
+      return {
+        id: 'tour-step-8',
+        targetSelector: '[data-tour-id="tour-step-8-deep-thinking"]',
+        stepBadge: '演练步骤 8 / 8 · 🧠 深度思考与隐藏假说发现',
+        progressPct: 100,
+        title: '🎉 Swanson A → B → C 跨桥发现隐藏老药与机制假说！',
+        body: '系统自动从耐药基因 ABCB1 (+3.54) 跨桥推演出“心血管钙通道阻滞剂（如 Verapamil）联用逆转耐药”的间接类比，并从 CDKN1A/MDM2 推出“衰老清除（Senolytic）”策略！点击面板右上角还可实时连网深挖 STRING + Europe PMC + Open Targets。',
+        scientificTip: '演练结束后，您还可以随时点左侧栏「Deep Thinking Lab / 深度思考」手动输入 AATF、GLP1R 等任意基因现场试玩！',
+        actionHint: '恭喜完成全部 8 步实战演练！',
       };
     }
     return null;
@@ -644,6 +659,8 @@ export const ComparisonWizard: React.FC<{
       void handleConfirmCheckpoint2();
     } else if (step === 5) {
       void handleApproveAndExecute();
+    } else if (step === 7 && !tourShowDeepThinking) {
+      setTourShowDeepThinking(true);
     }
   };
 
@@ -1329,9 +1346,12 @@ export const ComparisonWizard: React.FC<{
       <SpotlightOverlay
         activeStep={activeTourStep}
         busy={busy}
-        isFinalStep={step === 7}
-        onAutoAction={step < 7 ? handleTourAutoAction : undefined}
-        onExit={() => onExitTour?.()}
+        isFinalStep={step === 7 && tourShowDeepThinking}
+        onAutoAction={step < 7 || (step === 7 && !tourShowDeepThinking) ? handleTourAutoAction : undefined}
+        onExit={() => {
+          setTourShowDeepThinking(false);
+          onExitTour?.();
+        }}
       />
     </div>
   );

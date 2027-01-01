@@ -23,10 +23,12 @@ import {
 } from './src_server/planning/engine.js';
 import {
   CURATED_GO_REACTOME_PATHWAYS,
+  DEEP_THINKING_PRESETS,
   MSIGDB_HALLMARK_50,
   SKILL_CATALOG,
   parseGmtContent,
   runBulkDifferentialExpression,
+  runDeepThinkingDiscovery,
   runFunctionalComparison,
   runMetabolicComparison,
   runPathwayEnrichment,
@@ -123,6 +125,7 @@ export function createApp() {
       },
       databaseConnectors: CONNECTOR_CATALOG,
       benchmarks: BUILTIN_BENCHMARKS,
+      deepThinkingPresets: DEEP_THINKING_PRESETS,
       authenticatedUser: req.user
         ? {
             uid: req.user.uid,
@@ -132,6 +135,26 @@ export function createApp() {
           }
         : null,
     });
+  });
+
+  // Standalone Deep Thinking Lab Endpoint (Public gene symbols ONLY — zero private matrix egress)
+  app.post('/api/v1/deep-thinking/explore', optionalAuth, async (req, res) => {
+    try {
+      const schema = z.object({
+        genes: z.array(z.string().min(1).max(32)).min(1).max(12),
+        researchContext: z.string().max(1000).optional(),
+        enableLiveWebSearch: z.boolean().optional(),
+      });
+      const body = schema.parse(req.body);
+      const result = await runDeepThinkingDiscovery({
+        seedGenes: body.genes,
+        researchContext: body.researchContext || '',
+        allowExternalLookup: body.enableLiveWebSearch !== false,
+      });
+      return res.json({ result });
+    } catch (err) {
+      return res.status(400).json({ error: 'DEEP_THINKING_FAILED', message: err.message });
+    }
   });
 
   // Public read-only live preview of built-in reference benchmark (stateless, zero private persistence)
@@ -233,6 +256,13 @@ export function createApp() {
               deResult: primaryDe,
             })
           : null;
+      const deepThinking = primaryDe
+        ? await runDeepThinkingDiscovery({
+            deResult: primaryDe,
+            researchContext: loaded.meta.description,
+            allowExternalLookup: false,
+          })
+        : null;
 
       const mockComparison = {
         id: `sandbox_${benchmarkId}`,
@@ -260,6 +290,7 @@ export function createApp() {
           cellStateAssessment,
           coexpressionHubNetwork,
           proteinAndLiterature: { uniprotAnnotations: [], literatureCitations: [] },
+          deepThinking,
           telemetry: [],
         },
       });
@@ -280,6 +311,7 @@ export function createApp() {
         cellCycleScoring,
         cellStateAssessment,
         coexpressionHubNetwork,
+        deepThinking,
         report,
       });
     } catch (err) {

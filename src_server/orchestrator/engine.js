@@ -11,6 +11,7 @@ import {
 import {
   parseGmtContent,
   runBulkDifferentialExpression,
+  runDeepThinkingDiscovery,
   runFunctionalComparison,
   runMetabolicComparison,
   runPathwayEnrichment,
@@ -820,6 +821,40 @@ export async function executeComparisonWorkflow({ comparison, ownerId }) {
       });
     }
 
+    // 12. Deep Thinking: Swanson A->B->C Hidden Hypothesis Discovery (Privacy-Gated)
+    let deepThinking = null;
+    if (selectedIds.has('hidden_hypothesis_discovery') && primaryDe) {
+      const sensRank = { PUBLIC: 0, INTERNAL: 1, CONFIDENTIAL: 2, RESTRICTED_PHI: 3 };
+      const maxSensitivity = datasets.reduce(
+        (acc, d) => ((sensRank[d.sensitivityTier] ?? 2) > sensRank[acc] ? d.sensitivityTier : acc),
+        'PUBLIC'
+      );
+      const dtPrivacyCheck = evaluatePrivacyRouting({
+        datasetSensitivity: maxSensitivity,
+        requestedEnvironment: 'EXTERNAL_SERVICE',
+        skillManifest: {
+          id: 'hidden_hypothesis_discovery',
+          privacyManifest: {
+            allowedEnvironments: ['USER_LOCAL', 'INSTITUTION_SERVER', 'PRIVATE_CLOUD', 'EXTERNAL_SERVICE'],
+            requiresExternalCall: true,
+            publicKnowledgeLookupOnly: true,
+            outboundFields: ['gene_symbols'],
+          },
+        },
+        grants,
+        comparisonId: comparison.id,
+      });
+      const dtExec = await computeRouter.localCpu.execute(`${jobId}_deepthink`, () =>
+        runDeepThinkingDiscovery({
+          deResult: primaryDe,
+          researchContext: comparison.researchObjective || '',
+          allowExternalLookup: dtPrivacyCheck.allowed,
+        })
+      );
+      deepThinking = dtExec.result;
+      telemetryRecords.push({ skillId: 'hidden_hypothesis_discovery', ...dtExec.telemetry });
+    }
+
     const executionResults = {
       executedAt: new Date().toISOString(),
       differentialExpression,
@@ -833,6 +868,7 @@ export async function executeComparisonWorkflow({ comparison, ownerId }) {
       coexpressionHubNetwork,
       morphologyComparison,
       proteinAndLiterature,
+      deepThinking,
       telemetry: telemetryRecords,
       errors: skillErrors,
     };

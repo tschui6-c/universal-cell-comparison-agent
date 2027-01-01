@@ -563,14 +563,34 @@ describe('5. End-to-End REST API, Checkpoints, Tenant Isolation & Developer Gove
     assert.ok(effluxPw && effluxPw.significantOverlapCount === 7 && effluxPw.enrichmentScore > 0.7);
     const drugResMod = res.json.functionalComparison.modules.find((m) => m.id === 'func_drug_resistance');
     assert.ok(drugResMod && drugResMod.meanLog2FC > 2.0);
+
+    // Deep Thinking Swanson ABC hypotheses included automatically in Step 7/8 report
+    const dt = res.json.report.sections['13_biologicalInterpretation'].deepThinking;
+    assert.ok(dt && dt.hypotheses.length >= 2);
+    assert.ok(dt.hypotheses.some((h) => h.id === 'bridge_abcb1_chemoresistance_repurposing'));
+    assert.ok(dt.hypotheses.some((h) => h.id === 'bridge_cdkn1a_mdm2_senolytic'));
+
+    // Standalone Deep Thinking Lab API: AATF + PSPC1 -> NEAT1 Paraspeckle & GLP1R Repurposing
+    const aatfRes = await req('POST', '/api/v1/deep-thinking/explore', {
+      body: { genes: ['AATF', 'PSPC1'], enableLiveWebSearch: false },
+    });
+    assert.equal(aatfRes.status, 200);
+    assert.ok(aatfRes.json.result.hypotheses.some((h) => h.id === 'bridge_aatf_pspc1_neat1'));
+    assert.ok(aatfRes.json.result.graph.edges.length >= 2);
+
+    const glpRes = await req('POST', '/api/v1/deep-thinking/explore', {
+      body: { genes: ['GLP1R'], enableLiveWebSearch: false },
+    });
+    assert.equal(glpRes.status, 200);
+    assert.ok(glpRes.json.result.hypotheses.some((h) => h.id === 'bridge_glp1r_repurposing'));
   });
 });
 
 describe('6. UCCA v1.1 Upgrade: MSigDB Hallmark 50, Custom .gmt, Permutation GSEA NES & 5 New Scientific Skills', () => {
-  it('ships complete MSigDB Hallmark 50 (50 sets), 61 built-in sets, 16 registered skills, and parses custom .gmt', () => {
+  it('ships complete MSigDB Hallmark 50 (50 sets), 61 built-in sets, 17 registered skills, and parses custom .gmt', () => {
     assert.equal(MSIGDB_HALLMARK_50.length, 50);
     assert.equal(ALL_BUILTIN_GENE_SETS.length, 61);
-    assert.equal(SKILL_CATALOG.length, 16);
+    assert.equal(SKILL_CATALOG.length, 17);
 
     const customSets = parseGmtContent(
       'CUSTOM_ANTIVIRAL\tLab ISG panel\tISG15\tIFIT1\tMX1\tOAS1\tSTAT1\nEMPTY_LINE\tDesc\tONLY_ONE\n',

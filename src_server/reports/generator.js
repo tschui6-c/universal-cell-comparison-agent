@@ -281,6 +281,7 @@ export function generateComparisonReport({
         databaseAnnotations,
         functionalProxyHypotheses: hypotheses,
         functionalModules: functionalRes,
+        deepThinking: executionResults.deepThinking || null,
       },
       '14_literatureEvidence': {
         title: '14. Literature & External Knowledge Evidence',

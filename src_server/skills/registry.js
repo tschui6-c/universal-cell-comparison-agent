@@ -14,8 +14,17 @@ import {
   parseGmtContent,
 } from './geneSets/hallmark50.js';
 import { queryPublicDatabase } from '../ingestion/publicDatabases.js';
+import { CURATED_ABC_BRIDGES, DEEP_THINKING_PRESETS, runDeepThinkingDiscovery } from './deepThinking.js';
 
-export { ALL_BUILTIN_GENE_SETS, CURATED_GO_REACTOME_PATHWAYS, MSIGDB_HALLMARK_50, parseGmtContent };
+export {
+  ALL_BUILTIN_GENE_SETS,
+  CURATED_ABC_BRIDGES,
+  CURATED_GO_REACTOME_PATHWAYS,
+  DEEP_THINKING_PRESETS,
+  MSIGDB_HALLMARK_50,
+  parseGmtContent,
+  runDeepThinkingDiscovery,
+};
 
 /**
  * Full Built-In Pathway & Functional Library:
@@ -387,6 +396,34 @@ export const SKILL_CATALOG = [
     },
     validationRules: ['Verify sample/cell barcode pairing across modalities'],
     failureConditions: ['Single modality dataset or unconfigured GPU/HPC worker'],
+  },
+  {
+    id: 'hidden_hypothesis_discovery',
+    name: 'Deep Thinking: Literature-Bridged Hidden Hypothesis Discovery (Swanson ABC)',
+    version: '1.0.0',
+    category: 'deep_thinking',
+    description:
+      'Combines 1-hop direct evidence with 2-hop Swanson A→B→C molecular bridging (e.g., AATF→PSPC1→NEAT1 paraspeckle) and cross-indication drug-repurposing analogies via STRING, Europe PMC, and Open Targets (gene symbols only).',
+    supportedModalities: ['bulk_rnaseq', 'scrna_seq', 'proteomics', 'metabolomics'],
+    requiredData: ['Top significant differentially expressed genes or user seed gene symbols'],
+    dependencies: ['UCCA Deep Thinking ABC Engine v1.0', 'STRING / Europe PMC / Open Targets (optional, privacy-gated)'],
+    tools: ['UCCA-DeepThinking-ABC-v1.0 (STRING + Europe PMC + Open Targets GraphQL + Curated ABC Graph)'],
+    requiresComparableTargets: false,
+    indirectInferenceOnly: true,
+    optionalExternalEnrichment: true,
+    computeRequirements: { prefersCpu: true, requiresGpu: false, estimatedMemoryMb: 64 },
+    privacyManifest: {
+      allowedEnvironments: ['USER_LOCAL', 'INSTITUTION_SERVER', 'PRIVATE_CLOUD', 'EXTERNAL_SERVICE'],
+      requiresExternalCall: true,
+      publicKnowledgeLookupOnly: true,
+      outboundFields: ['gene_symbols'],
+    },
+    validationRules: [
+      'Strictly separate 1-hop Direct Evidence from 2-hop AI_HYPOTHESIS indirect analogies',
+      'Never transmit raw matrices; query public gene symbols only',
+      'Attach verifiable PMID / Open Targets / STRING references and wet-lab validation steps to every hypothesis',
+    ],
+    failureConditions: [],
   },
 ];
 

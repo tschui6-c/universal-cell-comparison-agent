@@ -9,6 +9,7 @@ import {
   VolcanoPlot,
 } from './ScientificCharts';
 import { apiRequest } from '../lib/api';
+import { DeepThinkingSection } from './DeepThinkingPanel';
 
 const EPISTEMIC_BADGES: Record<string, { label: string; cls: string }> = {
   DIRECT_OBSERVATION: { label: 'DIRECT OBSERVATION', cls: 'badge-slate' },
@@ -152,6 +153,9 @@ export const ReportViewer: React.FC<{
       {pathwayRes && (
         <PathwayDotPlot pathways={pathwayRes.pathways} libraryStats={pathwayRes.geneSetLibraryStats} />
       )}
+
+      {/* Deep Thinking: Swanson A -> B -> C Hidden Hypothesis Discovery */}
+      {interp.deepThinking && <DeepThinkingSection deepThinking={interp.deepThinking} />}
 
       {/* NEW v1.1 SKILLS PANEL: Upstream TF Regulon Activity + Cell Cycle Phase Confounding */}
       {(tfRes || cycleRes) && (

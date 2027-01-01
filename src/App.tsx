@@ -3,6 +3,7 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import {
   Activity,
+  Brain,
   Compass,
   Cpu,
   Database,
@@ -33,6 +34,7 @@ import { ReportViewer } from './components/ReportViewer';
 import { PrivacySettingsView } from './components/PrivacySettingsView';
 import { DeveloperDashboard } from './components/DeveloperDashboard';
 import { ONBOARDING_STORAGE_KEY, OnboardingWelcomeModal } from './components/SpotlightTour';
+import { DeepThinkingLab } from './components/DeepThinkingPanel';
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
@@ -255,6 +257,17 @@ export const App: React.FC = () => {
             </button>
             <button
               type="button"
+              id="nav-deep-thinking"
+              className={`nav-btn ${activeTab === 'deep_thinking' ? 'active' : ''}`}
+              onClick={() => {
+                setTourActive(false);
+                setActiveTab('deep_thinking');
+              }}
+            >
+              <Brain size={16} /> Deep Thinking Lab / 深度思考
+            </button>
+            <button
+              type="button"
               id="nav-datasets"
               className={`nav-btn ${activeTab === 'datasets' ? 'active' : ''}`}
               onClick={() => setActiveTab('datasets')}
@@ -283,7 +296,7 @@ export const App: React.FC = () => {
               className={`nav-btn ${tourActive ? 'active' : ''}`}
               onClick={launchSpotlightTour}
             >
-              <Compass size={16} /> Interactive Guide / 实战演练
+              <Compass size={16} /> Interactive Guide / 8 步实战演练
             </button>
           </nav>
         </div>
@@ -540,6 +553,34 @@ export const App: React.FC = () => {
             onExitTour={() => setTourActive(false)}
             onStartTour={launchSpotlightTour}
             onComparisonUpdated={(cmp) => setSelectedComparison(cmp)}
+          />
+        )}
+
+        {/* TAB 2B: STANDALONE DEEP THINKING LAB */}
+        {activeTab === 'deep_thinking' && (
+          <DeepThinkingLab
+            presets={
+              overview?.deepThinkingPresets || [
+                {
+                  id: 'preset_aatf',
+                  label: 'AATF → PSPC1 → 旁斑 lncRNA',
+                  genes: ['AATF', 'PSPC1'],
+                  context: 'Molecular Bridge Example: AATF–PSPC1 coupling to nuclear paraspeckle NEAT1 lncRNA.',
+                },
+                {
+                  id: 'preset_tumor_abcb1',
+                  label: '肿瘤耐药 ABCB1 + CDKN1A → 老药联用',
+                  genes: ['ABCB1', 'CDKN1A', 'MDM2', 'MKI67'],
+                  context: 'Clinical Oncology Walkthrough: Discover cross-indication efflux modulators & senolytic one-two punch hypotheses.',
+                },
+                {
+                  id: 'preset_glp1r',
+                  label: 'GLP1R → 跨适应症减肥/代谢类比',
+                  genes: ['GLP1R'],
+                  context: 'Classic Drug-Repurposing Analogy: Shared cAMP/anti-inflammatory signaling across diabetes, obesity & MASH.',
+                },
+              ]
+            }
           />
         )}
 

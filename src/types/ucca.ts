@@ -1,6 +1,7 @@
 export type NavTab =
   | 'dashboard'
   | 'new_comparison'
+  | 'deep_thinking'
   | 'datasets'
   | 'reports'
   | 'privacy'
@@ -36,6 +37,12 @@ export interface SystemOverview {
     supportsCustomGmt: boolean;
   };
   databaseConnectors: any[];
+  deepThinkingPresets?: Array<{
+    id: string;
+    label: string;
+    genes: string[];
+    context: string;
+  }>;
   benchmarks: Array<{
     id: string;
     name: string;
