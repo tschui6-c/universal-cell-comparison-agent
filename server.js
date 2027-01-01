@@ -22,13 +22,23 @@ import {
   resolveComparisonTargets,
 } from './src_server/planning/engine.js';
 import {
+  CURATED_GO_REACTOME_PATHWAYS,
+  MSIGDB_HALLMARK_50,
   SKILL_CATALOG,
+  parseGmtContent,
   runBulkDifferentialExpression,
   runFunctionalComparison,
   runMetabolicComparison,
   runPathwayEnrichment,
   runScRnaDifferentialExpression,
 } from './src_server/skills/registry.js';
+import {
+  runCellCellCommunication,
+  runCellCycleScoring,
+  runCellStateAssessment,
+  runCoexpressionHubNetwork,
+  runTfRegulonActivity,
+} from './src_server/skills/advancedSkills.js';
 import { computeRouter } from './src_server/compute/router.js';
 import { evaluatePrivacyRouting, recordAuditLog } from './src_server/privacy/router.js';
 import {
@@ -42,6 +52,7 @@ import {
 } from './src_server/monitoring/engine.js';
 import {
   attachAndOptimizeDataset,
+  attachCustomGmtGeneSets,
   confirmComparisonPlan,
   confirmComparisonTargets,
   confirmOptimizationCheckpoint,
@@ -93,7 +104,7 @@ export function createApp() {
     res.json({
       status: 'healthy',
       service: 'universal-cell-comparison-agent',
-      version: '1.0.0',
+      version: '1.1.0',
       timestamp: new Date().toISOString(),
     });
   });
@@ -101,10 +112,15 @@ export function createApp() {
   app.get('/api/v1/system/overview', optionalAuth, async (req, res) => {
     res.json({
       platform: 'Universal Cell Comparison Agent (UCCA)',
-      version: '1.0.0',
+      version: '1.1.0',
       computeInventory: computeRouter.getInventory(),
       storageStatus: rawArtifactStore.getStatus(),
       skillRegistry: SKILL_CATALOG,
+      geneSetLibrary: {
+        hallmark50Count: MSIGDB_HALLMARK_50.length,
+        goReactomeCount: CURATED_GO_REACTOME_PATHWAYS.length,
+        supportsCustomGmt: true,
+      },
       databaseConnectors: CONNECTOR_CATALOG,
       benchmarks: BUILTIN_BENCHMARKS,
       authenticatedUser: req.user
@@ -122,6 +138,9 @@ export function createApp() {
   app.post('/api/v1/sandbox/benchmark-preview', async (req, res) => {
     try {
       const benchmarkId = String(req.body?.benchmarkId || 'bulk_interferon_response');
+      const customGmtText = req.body?.customGmtText ? String(req.body.customGmtText) : '';
+      const customGeneSets = customGmtText ? parseGmtContent(customGmtText, 'Sandbox Custom GMT') : [];
+
       const loaded = loadBuiltinBenchmark(benchmarkId);
       if (!loaded) {
         return res.status(404).json({ error: 'BENCHMARK_NOT_FOUND', message: 'Unknown benchmark dataset.' });
@@ -176,11 +195,44 @@ export function createApp() {
               })
           : null;
 
-      const pathwayEnrichment = primaryDe ? runPathwayEnrichment({ deResult: primaryDe }) : null;
+      const pathwayEnrichment = primaryDe
+        ? runPathwayEnrichment({ deResult: primaryDe, customGeneSets })
+        : null;
       const functionalComparison = primaryDe ? runFunctionalComparison({ deResult: primaryDe }) : null;
       const metabolicComparison = primaryDe
         ? runMetabolicComparison({ deResult: primaryDe, modality: opt.detectedModality })
         : null;
+      const tfRegulonActivity = primaryDe ? runTfRegulonActivity({ deResult: primaryDe }) : null;
+      const cellCellCommunication =
+        resolvedTargets.length >= 2
+          ? runCellCellCommunication({ datasets: [dsObj], targets: resolvedTargets })
+          : null;
+      const cellCycleScoring =
+        resolvedTargets.length >= 2
+          ? runCellCycleScoring({
+              datasets: [dsObj],
+              refTarget: resolvedTargets[0],
+              queryTarget: resolvedTargets[1],
+            })
+          : null;
+      const cellStateAssessment =
+        resolvedTargets.length >= 2
+          ? runCellStateAssessment({
+              datasets: [dsObj],
+              refTarget: resolvedTargets[0],
+              queryTarget: resolvedTargets[1],
+              isScRna: isSc,
+            })
+          : null;
+      const coexpressionHubNetwork =
+        resolvedTargets.length >= 2
+          ? runCoexpressionHubNetwork({
+              datasets: [dsObj],
+              refTarget: resolvedTargets[0],
+              queryTarget: resolvedTargets[1],
+              deResult: primaryDe,
+            })
+          : null;
 
       const mockComparison = {
         id: `sandbox_${benchmarkId}`,
@@ -202,6 +254,11 @@ export function createApp() {
           pathwayEnrichment,
           functionalComparison,
           metabolicComparison,
+          tfRegulonActivity,
+          cellCellCommunication,
+          cellCycleScoring,
+          cellStateAssessment,
+          coexpressionHubNetwork,
           proteinAndLiterature: { uniprotAnnotations: [], literatureCitations: [] },
           telemetry: [],
         },
@@ -216,6 +273,11 @@ export function createApp() {
         differentialExpression: primaryDe,
         pathwayEnrichment,
         functionalComparison,
+        tfRegulonActivity,
+        cellCellCommunication,
+        cellCycleScoring,
+        cellStateAssessment,
+        coexpressionHubNetwork,
         report,
       });
     } catch (err) {
@@ -362,6 +424,32 @@ export function createApp() {
       });
     } catch (err) {
       res.status(400).json({ error: 'INGESTION_OPTIMIZATION_FAILED', message: err.message });
+    }
+  });
+
+  // POST /api/v1/comparisons/:id/gene-sets — Attach custom Broad Institute .gmt gene sets
+  app.post('/api/v1/comparisons/:id/gene-sets', requireAuth, upload.single('file'), async (req, res) => {
+    try {
+      const cmp = await getOwnedComparison(req.params.id, req.user.uid);
+      if (!cmp) return res.status(404).json({ error: 'NOT_FOUND', message: 'Comparison not found.' });
+      if (cmp === 'FORBIDDEN') return res.status(403).json({ error: 'FORBIDDEN', message: 'Access denied.' });
+
+      let gmtText = '';
+      let sourceName = 'Custom User GMT';
+      if (req.file) {
+        gmtText = req.file.buffer.toString('utf8');
+        sourceName = req.file.originalname || 'Uploaded GMT';
+      } else if (req.body?.gmtText) {
+        gmtText = String(req.body.gmtText);
+        sourceName = String(req.body.sourceName || 'Pasted Custom GMT');
+      } else {
+        return res.status(400).json({ error: 'MISSING_GMT', message: 'Upload a .gmt file or provide gmtText.' });
+      }
+
+      const result = await attachCustomGmtGeneSets({ comparison: cmp, gmtText, sourceName });
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(400).json({ error: 'GMT_PARSE_FAILED', message: err.message });
     }
   });
 

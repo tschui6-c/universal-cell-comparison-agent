@@ -356,3 +356,211 @@ export function computePCA2D(obsVectors, labels, groups) {
     ],
   };
 }
+
+/**
+ * Deterministic PRNG (Mulberry32) ensuring 100% reproducible permutation p-values.
+ */
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Compute average ranks (1-indexed) with exact mid-rank tie handling.
+ */
+export function rankArray(values) {
+  const n = values.length;
+  const indexed = values.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v);
+  const ranks = new Array(n);
+  let i = 0;
+  while (i < n) {
+    let j = i;
+    while (j + 1 < n && indexed[j + 1].v === indexed[i].v) j += 1;
+    const avg = (i + j + 2) / 2;
+    for (let k = i; k <= j; k += 1) ranks[indexed[k].i] = avg;
+    i = j + 1;
+  }
+  return ranks;
+}
+
+/**
+ * Exact Spearman rank correlation coefficient (rho) and two-tailed t-approximation p-value.
+ * Matches scipy.stats.spearmanr to < 1e-5 for continuous observations.
+ */
+export function spearmanCorrelation(x, y) {
+  const pairs = [];
+  for (let i = 0; i < Math.min(x.length, y.length); i += 1) {
+    if (Number.isFinite(x[i]) && Number.isFinite(y[i])) {
+      pairs.push([x[i], y[i]]);
+    }
+  }
+  const n = pairs.length;
+  if (n < 4) return { rho: 0, pValue: 1, n };
+
+  const rx = rankArray(pairs.map((p) => p[0]));
+  const ry = rankArray(pairs.map((p) => p[1]));
+  const mx = mean(rx);
+  const my = mean(ry);
+  let num = 0;
+  let dx = 0;
+  let dy = 0;
+  for (let i = 0; i < n; i += 1) {
+    const ax = rx[i] - mx;
+    const ay = ry[i] - my;
+    num += ax * ay;
+    dx += ax * ax;
+    dy += ay * ay;
+  }
+  if (dx <= 1e-18 || dy <= 1e-18) return { rho: 0, pValue: 1, n };
+  const rho = Math.max(-1, Math.min(1, num / Math.sqrt(dx * dy)));
+  if (Math.abs(rho) >= 1 - 1e-12) return { rho, pValue: 0, n };
+
+  const df = n - 2;
+  const tStat = rho * Math.sqrt(df / (1 - rho * rho));
+  const pValue = Math.max(0, Math.min(1, betainc(df / (df + tStat * tStat), df / 2, 0.5)));
+  return { rho, pValue, n };
+}
+
+/**
+ * Pre-ranked Weighted GSEA with Deterministic Seeded Permutations (Subramanian et al. 2005).
+ * Returns Enrichment Score (ES), Normalized Enrichment Score (NES), empirical permutation
+ * p-value, and Leading-Edge genes.
+ */
+export function prerankedGseaPermutation(rankedList, memberSetUpper, { nPerm = 400, seed = 42 } = {}) {
+  const N = rankedList.length;
+  const hitIndices = [];
+  const weights = new Array(N);
+  for (let i = 0; i < N; i += 1) {
+    const w = Math.abs(rankedList[i].score || 0) + 1e-6;
+    weights[i] = w;
+    if (memberSetUpper.has(rankedList[i].gene.toUpperCase())) {
+      hitIndices.push(i);
+    }
+  }
+  const nHit = hitIndices.length;
+  const nMiss = N - nHit;
+  if (nHit === 0 || nMiss <= 0) {
+    return { es: 0, nes: 0, pValue: 1, leadingEdge: [] };
+  }
+
+  const computeEs = (isHitFlags) => {
+    let nr = 0;
+    for (let i = 0; i < N; i += 1) {
+      if (isHitFlags[i]) nr += weights[i];
+    }
+    if (nr <= 0) nr = 1;
+    let running = 0;
+    let maxPos = -Infinity;
+    let maxPosIdx = 0;
+    let minNeg = Infinity;
+    let minNegIdx = 0;
+    for (let i = 0; i < N; i += 1) {
+      running += isHitFlags[i] ? weights[i] / nr : -1 / nMiss;
+      if (running > maxPos) {
+        maxPos = running;
+        maxPosIdx = i;
+      }
+      if (running < minNeg) {
+        minNeg = running;
+        minNegIdx = i;
+      }
+    }
+    if (Math.abs(maxPos) >= Math.abs(minNeg)) {
+      return { es: maxPos, peakIdx: maxPosIdx, isPos: true };
+    }
+    return { es: minNeg, peakIdx: minNegIdx, isPos: false };
+  };
+
+  const obsFlags = new Uint8Array(N);
+  for (const idx of hitIndices) obsFlags[idx] = 1;
+  const obs = computeEs(obsFlags);
+
+  // Leading-edge subset (Subramanian et al.): hits before peak (ES > 0) or after peak (ES < 0)
+  const leadingEdge = [];
+  for (const idx of hitIndices) {
+    if ((obs.isPos && idx <= obs.peakIdx) || (!obs.isPos && idx >= obs.peakIdx)) {
+      leadingEdge.push(rankedList[idx].gene);
+    }
+  }
+
+  // Deterministic gene-set size-matched random permutations
+  const rng = mulberry32(seed + nHit * 997 + N * 13);
+  const idxPool = Array.from({ length: N }, (_, i) => i);
+  const sameSignNull = [];
+  let extremeCount = 0;
+
+  for (let p = 0; p < nPerm; p += 1) {
+    // Partial Fisher-Yates to draw nHit distinct indices
+    const permFlags = new Uint8Array(N);
+    for (let k = 0; k < nHit; k += 1) {
+      const swapIdx = k + Math.floor(rng() * (N - k));
+      const tmp = idxPool[k];
+      idxPool[k] = idxPool[swapIdx];
+      idxPool[swapIdx] = tmp;
+      permFlags[idxPool[k]] = 1;
+    }
+    const nullRes = computeEs(permFlags);
+    if (Math.abs(nullRes.es) >= Math.abs(obs.es) - 1e-12) {
+      extremeCount += 1;
+    }
+    if ((obs.es >= 0 && nullRes.es >= 0) || (obs.es < 0 && nullRes.es < 0)) {
+      sameSignNull.push(Math.abs(nullRes.es));
+    }
+  }
+
+  const nullScale = sameSignNull.length > 0 ? mean(sameSignNull) : 0.35;
+  const nes = nullScale > 1e-9 ? obs.es / nullScale : obs.es;
+  const pValue = (extremeCount + 1) / (nPerm + 1);
+
+  return {
+    es: Math.round(obs.es * 10000) / 10000,
+    nes: Math.round(nes * 10000) / 10000,
+    pValue,
+    leadingEdge,
+  };
+}
+
+/**
+ * Chi-square test of independence on a 2 x K contingency table (e.g., Cell Cycle G1/S/G2M across 2 groups).
+ */
+export function chiSquare2xK(countsA, countsB) {
+  const k = Math.min(countsA.length, countsB.length);
+  const sumA = countsA.reduce((a, b) => a + b, 0);
+  const sumB = countsB.reduce((a, b) => a + b, 0);
+  const total = sumA + sumB;
+  if (total === 0 || sumA === 0 || sumB === 0) return { chi2: 0, df: 0, pValue: 1 };
+
+  let chi2 = 0;
+  let activeCols = 0;
+  for (let i = 0; i < k; i += 1) {
+    const colSum = countsA[i] + countsB[i];
+    if (colSum === 0) continue;
+    activeCols += 1;
+    const expA = (sumA * colSum) / total;
+    const expB = (sumB * colSum) / total;
+    chi2 += (countsA[i] - expA) ** 2 / expA + (countsB[i] - expB) ** 2 / expB;
+  }
+  const df = Math.max(1, activeCols - 1);
+  // Exact survival function for df=1 or df=2, Wilson-Hilferty approximation for df >= 3
+  let pValue = 1;
+  if (df === 1) {
+    pValue = erfc(Math.sqrt(chi2 / 2));
+  } else if (df === 2) {
+    pValue = Math.exp(-chi2 / 2);
+  } else {
+    const z = (Math.pow(chi2 / df, 1 / 3) - (1 - 2 / (9 * df))) / Math.sqrt(2 / (9 * df));
+    pValue = 0.5 * erfc(z / Math.SQRT2);
+  }
+  return {
+    chi2: Math.round(chi2 * 1000) / 1000,
+    df,
+    pValue: Math.max(0, Math.min(1, pValue)),
+  };
+}
+

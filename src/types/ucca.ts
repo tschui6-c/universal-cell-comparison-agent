@@ -30,6 +30,11 @@ export interface SystemOverview {
   };
   storageStatus: { driver: string; status: string };
   skillRegistry: any[];
+  geneSetLibrary?: {
+    hallmark50Count: number;
+    goReactomeCount: number;
+    supportsCustomGmt: boolean;
+  };
   databaseConnectors: any[];
   benchmarks: Array<{
     id: string;
@@ -59,6 +64,7 @@ export interface ComparisonRecord {
   privacyTier: 'USER_LOCAL' | 'INSTITUTION_SERVER' | 'PRIVATE_CLOUD' | 'EXTERNAL_SERVICE';
   configVersion?: string;
   datasetIds: string[];
+  customGeneSets?: Array<{ id: string; source: string; name: string; genes: string[] }>;
   candidates?: any[];
   targets?: any[];
   availabilityRecords?: any[];

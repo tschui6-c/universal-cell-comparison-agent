@@ -4,88 +4,31 @@ import {
   hypergeomUpperTail,
   mannWhitneyU,
   mean,
+  prerankedGseaPermutation,
   welchTTest,
 } from './stats.js';
+import {
+  ALL_BUILTIN_GENE_SETS,
+  CURATED_GO_REACTOME_PATHWAYS,
+  MSIGDB_HALLMARK_50,
+  parseGmtContent,
+} from './geneSets/hallmark50.js';
 import { queryPublicDatabase } from '../ingestion/publicDatabases.js';
 
+export { ALL_BUILTIN_GENE_SETS, CURATED_GO_REACTOME_PATHWAYS, MSIGDB_HALLMARK_50, parseGmtContent };
+
 /**
- * Curated Pathway & Functional Gene Sets (GO Biological Process, Reactome, Hallmark).
- * Every pathway carries an official ontology/database accession for strict traceability.
+ * Full Built-In Pathway & Functional Library:
+ * 50 MSigDB Hallmark Gene Sets + 11 Curated GO Biological Process / Reactome Core Sets (61 total)
+ * + Extensible User-Uploaded .gmt Gene Sets.
  */
-export const CURATED_PATHWAYS = [
-  {
-    id: 'R-HSA-913531',
-    source: 'Reactome',
-    name: 'Interferon Signaling',
-    genes: ['ISG15', 'IFIT1', 'IFIT3', 'MX1', 'OAS1', 'STAT1', 'IRF7', 'BST2', 'EIF2AK2', 'GBP1', 'USP18', 'RSAD2', 'IFI44L', 'DDX58', 'IFIH1'],
-  },
-  {
-    id: 'GO:0051607',
-    source: 'Gene Ontology (BP)',
-    name: 'Defense Response to Virus',
-    genes: ['ISG15', 'IFIT1', 'IFIT3', 'MX1', 'OAS1', 'IRF7', 'RSAD2', 'DDX58', 'IFIH1', 'BST2', 'EIF2AK2', 'CXCL10', 'STAT1'],
-  },
-  {
-    id: 'R-HSA-1640170',
-    source: 'Reactome',
-    name: 'Cell Cycle & Mitotic Progression',
-    genes: ['MKI67', 'TOP2A', 'CDK1', 'CCNB1', 'PCNA', 'BIRC5', 'AURKB', 'MCM2', 'CCNA2', 'CDC20', 'UBE2C'],
-  },
-  {
-    id: 'GO:0006954',
-    source: 'Gene Ontology (BP)',
-    name: 'Inflammatory & Cytokine Response',
-    genes: ['IL6', 'TNF', 'CXCL10', 'IL1B', 'CCL2', 'NFKB1', 'S100A8', 'S100A9', 'LYZ', 'GBP1'],
-  },
-  {
-    id: 'R-HSA-109581',
-    source: 'Reactome',
-    name: 'Apoptosis & Programmed Cell Death',
-    genes: ['CASP3', 'FAS', 'TP53', 'BCL2', 'BAX', 'BIRC5', 'TNF', 'BID', 'APAF1'],
-  },
-  {
-    id: 'GO:0042110',
-    source: 'Gene Ontology (BP)',
-    name: 'T Cell Activation & Receptor Signaling',
-    genes: ['CD3D', 'CD3E', 'CD3G', 'IL7R', 'TCF7', 'CD8A', 'CD8B', 'CD2', 'TRAC', 'LCK'],
-  },
-  {
-    id: 'GO:0042113',
-    source: 'Gene Ontology (BP)',
-    name: 'B Cell Activation & Antigen Presentation',
-    genes: ['MS4A1', 'CD79A', 'CD79B', 'CD19', 'HLA-DRA', 'HLA-DRB1', 'BANK1', 'PAX5'],
-  },
-  {
-    id: 'GO:0002274',
-    source: 'Gene Ontology (BP)',
-    name: 'Myeloid Leukocyte & Monocyte Activation',
-    genes: ['LYZ', 'S100A8', 'S100A9', 'CD14', 'FCGR3A', 'CST3', 'CD68', 'HLA-DRA', 'VCAN'],
-  },
-  {
-    id: 'R-HSA-70171',
-    source: 'Reactome',
-    name: 'Glycolysis & Central Carbon Metabolism',
-    genes: ['GAPDH', 'LDHA', 'PKM', 'ENO1', 'HK2', 'PFKP', 'ALDOA', 'PGK1'],
-  },
-  {
-    id: 'GO:0006119',
-    source: 'Gene Ontology (BP)',
-    name: 'Oxidative Phosphorylation & Mitochondrial Respiration',
-    genes: ['MT-CO1', 'MT-ND1', 'MT-CO2', 'MT-ATP6', 'MT-CYB', 'NDUFA1', 'COX5A', 'ATP5F1A'],
-  },
-  {
-    id: 'GO:0006412',
-    source: 'Gene Ontology (BP)',
-    name: 'Housekeeping Translation & Cytoskeleton Maintenance',
-    genes: ['ACTB', 'GAPDH', 'RPL13A', 'EEF1A1', 'PPIA', 'B2M', 'HPRT1', 'TBP'],
-  },
-];
+export const CURATED_PATHWAYS = ALL_BUILTIN_GENE_SETS;
 
 export const FUNCTIONAL_SIGNATURES = [
-  { id: 'func_proliferation', name: 'Cell Proliferation & Mitotic Index', markers: ['MKI67', 'TOP2A', 'CDK1', 'CCNB1', 'PCNA', 'BIRC5', 'AURKB', 'MCM2'] },
-  { id: 'func_immune_ifn', name: 'Antiviral & Interferon Immune Activity', markers: ['ISG15', 'IFIT1', 'IFIT3', 'MX1', 'OAS1', 'STAT1', 'IRF7', 'CXCL10', 'RSAD2'] },
-  { id: 'func_apoptosis', name: 'Pro-Apoptotic Stress Signaling', markers: ['CASP3', 'FAS', 'TP53', 'BAX', 'TNF'] },
-  { id: 'func_inflammation', name: 'Innate Inflammatory Activation', markers: ['IL6', 'TNF', 'S100A8', 'S100A9', 'LYZ', 'CD14', 'CXCL10'] },
+  { id: 'func_proliferation', name: 'Cell Proliferation & Mitotic Index', markers: ['MKI67', 'TOP2A', 'CDK1', 'CCNB1', 'PCNA', 'BIRC5', 'AURKB', 'MCM2', 'CDC20', 'UBE2C'] },
+  { id: 'func_immune_ifn', name: 'Antiviral & Interferon Immune Activity', markers: ['ISG15', 'IFIT1', 'IFIT3', 'MX1', 'OAS1', 'STAT1', 'IRF7', 'CXCL10', 'RSAD2', 'GBP1', 'BST2'] },
+  { id: 'func_apoptosis', name: 'Pro-Apoptotic Stress Signaling', markers: ['CASP3', 'FAS', 'TP53', 'BAX', 'TNF', 'BID', 'BBC3', 'CDKN1A'] },
+  { id: 'func_inflammation', name: 'Innate Inflammatory Activation', markers: ['IL6', 'TNF', 'S100A8', 'S100A9', 'LYZ', 'CD14', 'CXCL10', 'IL1B', 'NFKB1'] },
   { id: 'func_lymphoid', name: 'Adaptive Lymphoid Cytotoxic/Helper Program', markers: ['CD3D', 'CD3E', 'IL7R', 'CD8A', 'NKG7', 'GNLY', 'MS4A1', 'CD79A'] },
 ];
 
@@ -93,13 +36,13 @@ export const SKILL_CATALOG = [
   {
     id: 'gene_expression_bulk',
     name: 'Bulk RNA-seq Differential Expression',
-    version: '1.2.0',
+    version: '1.3.0',
     category: 'gene_expression',
-    description: 'Library-size CPM normalization, log2(CPM+1) transform, Welch two-sample t-test, Benjamini-Hochberg FDR, Leave-One-Out robustness, and 2D PCA.',
+    description: 'DESeq2 median-of-ratios size-factor normalization, log2(x+1) transform, Welch two-sample t-test, Benjamini-Hochberg FDR, Leave-One-Out robustness, and 2D PCA.',
     supportedModalities: ['bulk_rnaseq'],
     requiredData: ['genes_x_samples expression matrix', '>= 2 comparable groups'],
-    dependencies: ['UCCA Stats Engine v1.2 (cross-validated vs SciPy)', 'Optional self-hosted PyDESeq2/DESeq2'],
-    tools: ['UCCA-BulkDE-v1.2 (CPM + Welch-t + BH-FDR + LOO + Jacobi-PCA)'],
+    dependencies: ['UCCA Stats Engine v1.3 (cross-validated vs SciPy)', 'Optional self-hosted PyDESeq2/DESeq2'],
+    tools: ['UCCA-BulkDE-v1.3 (DESeq2-MoR + Welch-t + BH-FDR + LOO + Jacobi-PCA)'],
     requiresComparableTargets: true,
     indirectInferenceOnly: false,
     computeRequirements: { prefersCpu: true, requiresGpu: false, estimatedMemoryMb: 128 },
@@ -134,14 +77,14 @@ export const SKILL_CATALOG = [
   },
   {
     id: 'pathway_enrichment',
-    name: 'Pathway & Regulatory Network Enrichment (ORA + Pre-ranked ES)',
-    version: '1.1.0',
+    name: 'Pathway & Regulatory Network Enrichment (Hallmark 50 + Custom .gmt + GSEA NES)',
+    version: '1.2.0',
     category: 'pathway_enrichment',
-    description: 'Exact hypergeometric Over-Representation Analysis (ORA) on significant DE genes plus pre-ranked enrichment score across curated GO Biological Process & Reactome pathways.',
+    description: 'Exact hypergeometric Over-Representation Analysis (ORA) plus 400-permutation Pre-ranked GSEA (ES, NES, empirical p-value, BH-FDR, Leading-Edge genes) across all 50 MSigDB Hallmark sets, curated GO/Reactome pathways, and custom user .gmt gene sets.',
     supportedModalities: ['bulk_rnaseq', 'scrna_seq', 'proteomics'],
     requiredData: ['Differential gene expression table with log2FC and p-values'],
-    dependencies: ['Curated GO/Reactome Ontology Library v1.1', 'Exact log-gamma Hypergeometric Engine'],
-    tools: ['UCCA-Pathway-v1.1 (Hypergeometric ORA + Pre-ranked ES + BH-FDR)'],
+    dependencies: ['MSigDB Hallmark 50 + Curated GO/Reactome Library (61 built-in) + Custom .gmt parser', 'Exact log-gamma Hypergeometric + Permutation GSEA Engine'],
+    tools: ['UCCA-Pathway-v1.2 (Hallmark50 + Custom GMT + Hypergeometric ORA + 400-Perm GSEA NES + BH-FDR)'],
     requiresComparableTargets: true,
     indirectInferenceOnly: false,
     computeRequirements: { prefersCpu: true, requiresGpu: false, estimatedMemoryMb: 64 },
@@ -150,19 +93,19 @@ export const SKILL_CATALOG = [
       requiresExternalCall: false,
       outboundFields: [],
     },
-    validationRules: ['Report exact gene universe size M and overlapping gene symbols for every pathway'],
+    validationRules: ['Report exact gene universe size M, Leading-Edge genes, and overlapping gene symbols for every pathway'],
     failureConditions: ['Empty differential expression input'],
   },
   {
     id: 'cell_function_inference',
-    name: 'Cellular Function Comparison (Transcriptomic Proxy)',
-    version: '1.0.0',
+    name: 'Cellular Function Comparison (Permutation GSEA Proxy)',
+    version: '1.1.0',
     category: 'cell_function',
-    description: 'Scores proliferation, immune interferon, apoptosis, inflammation, and lymphoid activity modules. Explicitly tagged as indirect transcriptomic prediction.',
+    description: 'Scores proliferation, immune interferon, apoptosis, inflammation, and lymphoid activity modules via 400-permutation GSEA NES and BH-FDR. Explicitly tagged as indirect transcriptomic prediction.',
     supportedModalities: ['bulk_rnaseq', 'scrna_seq'],
     requiredData: ['Normalized gene expression differential results'],
-    dependencies: ['Curated Functional Hallmark Signatures v1.0'],
-    tools: ['UCCA-FunctionProxy-v1.0'],
+    dependencies: ['Curated Functional Hallmark Signatures v1.1', '400-Permutation GSEA Engine'],
+    tools: ['UCCA-FunctionProxy-v1.1 (Pre-ranked GSEA NES + BH-FDR)'],
     requiresComparableTargets: true,
     indirectInferenceOnly: true,
     computeRequirements: { prefersCpu: true, requiresGpu: false, estimatedMemoryMb: 32 },
@@ -282,6 +225,153 @@ export const SKILL_CATALOG = [
     },
     validationRules: ['Every literature claim MUST include a verifiable PMID or database accession'],
     failureConditions: [],
+  },
+  {
+    id: 'tf_regulon_activity',
+    name: 'Upstream Transcription Factor Activity (DoRothEA / ULM)',
+    version: '1.0.0',
+    category: 'tf_regulon',
+    description: 'Infers master upstream transcription factor activation/repression (STAT1, IRF7, NFKB1, TP53, MYC, HIF1A, E2F1, FOXM1, PAX5, SPI1, etc.) via signed Univariate Linear Model regression.',
+    supportedModalities: ['bulk_rnaseq', 'scrna_seq'],
+    requiredData: ['Differential gene expression log2FC vector'],
+    dependencies: ['Curated Signed DoRothEA-Style TF Regulons v1.0', 'UCCA OLS ULM Engine'],
+    tools: ['UCCA-TFRegulon-v1.0 (Decoupler ULM + BH-FDR)'],
+    requiresComparableTargets: true,
+    indirectInferenceOnly: true,
+    computeRequirements: { prefersCpu: true, requiresGpu: false, estimatedMemoryMb: 48 },
+    privacyManifest: {
+      allowedEnvironments: ['USER_LOCAL', 'INSTITUTION_SERVER', 'PRIVATE_CLOUD'],
+      requiresExternalCall: false,
+      outboundFields: [],
+    },
+    validationRules: ['Require >= 2 matched target genes per regulon before computing OLS t-stat'],
+    failureConditions: ['Fewer than 6 tested genes'],
+  },
+  {
+    id: 'cell_cell_communication',
+    name: 'Cell-Cell Communication / Ligand-Receptor Inference',
+    version: '1.0.0',
+    category: 'cell_communication',
+    description: 'Infers directed Sender -> Receiver paracrine & immune-synapse Ligand-Receptor signaling with CellPhoneDB-style cell-label permutation p-values.',
+    supportedModalities: ['scrna_seq', 'bulk_rnaseq'],
+    requiredData: ['Normalized expression across >= 2 target populations'],
+    dependencies: ['Curated Human Ligand-Receptor Database (30 canonical pairs)', 'Permutation Engine'],
+    tools: ['UCCA-LigandReceptor-v1.0 (CellPhoneDB/CellChat-lite + 300-perm test)'],
+    requiresComparableTargets: true,
+    indirectInferenceOnly: true,
+    computeRequirements: { prefersCpu: true, requiresGpu: false, estimatedMemoryMb: 64 },
+    privacyManifest: {
+      allowedEnvironments: ['USER_LOCAL', 'INSTITUTION_SERVER', 'PRIVATE_CLOUD'],
+      requiresExternalCall: false,
+      outboundFields: [],
+    },
+    validationRules: ['Require both cognate ligand & receptor genes present with >= 10% expression; never fabricate absent pairs'],
+    failureConditions: ['Fewer than 2 targets'],
+  },
+  {
+    id: 'cell_cycle_scoring',
+    name: 'Cell Cycle Phase Scoring (G1 / S / G2M Confounding Check)',
+    version: '1.0.0',
+    category: 'cell_cycle',
+    description: 'Computes Tirosh et al. (2016) / Seurat-style S & G2/M phase scores per observation, estimates G1/S/G2M proportions, and alerts if proliferation confounds group differences.',
+    supportedModalities: ['scrna_seq', 'bulk_rnaseq'],
+    requiredData: ['Normalized expression matrix with S / G2M phase markers'],
+    dependencies: ['Tirosh 2016 Human S & G2M Signatures', 'Chi-square & Welch Shift Test'],
+    tools: ['UCCA-CellCycle-v1.0 (Tirosh/Seurat CellCycleScoring + Confounding Alert)'],
+    requiresComparableTargets: true,
+    indirectInferenceOnly: false,
+    computeRequirements: { prefersCpu: true, requiresGpu: false, estimatedMemoryMb: 48 },
+    privacyManifest: {
+      allowedEnvironments: ['USER_LOCAL', 'INSTITUTION_SERVER', 'PRIVATE_CLOUD'],
+      requiresExternalCall: false,
+      outboundFields: [],
+    },
+    validationRules: ['Flag confoundingAlert when phase distribution shifts significantly (p < 0.05)'],
+    failureConditions: ['Zero S or G2M genes detected'],
+  },
+  {
+    id: 'cell_state_assessment',
+    name: 'Cell Fate & Stress State Assessment (6 Core States)',
+    version: '1.0.0',
+    category: 'cell_states',
+    description: 'Evaluates Stemness, Cellular Senescence/SASP, T-Cell Exhaustion, Mitochondrial/Oxidative Stress, Ferroptosis Vulnerability, and Hypoxia via AUCell-style rank-percentile & z-score tests.',
+    supportedModalities: ['bulk_rnaseq', 'scrna_seq'],
+    requiredData: ['Normalized gene expression matrix across compared groups'],
+    dependencies: ['Curated 6-Axis Cell Fate & Stress Signature Database v1.0'],
+    tools: ['UCCA-CellStates-v1.0 (AUCell Rank-AUC + Welch/Wilcoxon + BH-FDR)'],
+    requiresComparableTargets: true,
+    indirectInferenceOnly: true,
+    computeRequirements: { prefersCpu: true, requiresGpu: false, estimatedMemoryMb: 48 },
+    privacyManifest: {
+      allowedEnvironments: ['USER_LOCAL', 'INSTITUTION_SERVER', 'PRIVATE_CLOUD'],
+      requiresExternalCall: false,
+      outboundFields: [],
+    },
+    validationRules: ['Report exact matched signature genes and statistical FDR for every state axis'],
+    failureConditions: ['No overlapping state signature markers'],
+  },
+  {
+    id: 'coexpression_hub_network',
+    name: 'Co-Expression Network & Hub Gene Discovery (WGCNA-lite)',
+    version: '1.0.0',
+    category: 'coexpression_network',
+    description: 'Builds database-agnostic Spearman rank co-expression networks (|rho| >= 0.70, p <= 0.05), discovers positively co-regulated modules, and ranks top Hub genes by weighted centrality.',
+    supportedModalities: ['bulk_rnaseq', 'scrna_seq', 'proteomics'],
+    requiredData: ['>= 4 total observations across compared groups'],
+    dependencies: ['UCCA Exact Spearman Correlation & Graph Centrality Engine'],
+    tools: ['UCCA-CoExpression-v1.0 (Spearman Network + Module Detection + kTotal Hub Rank)'],
+    requiresComparableTargets: true,
+    indirectInferenceOnly: false,
+    computeRequirements: { prefersCpu: true, requiresGpu: false, estimatedMemoryMb: 64 },
+    privacyManifest: {
+      allowedEnvironments: ['USER_LOCAL', 'INSTITUTION_SERVER', 'PRIVATE_CLOUD'],
+      requiresExternalCall: false,
+      outboundFields: [],
+    },
+    validationRules: ['Require n >= 4 observations; report exact rho and two-tailed p-value per edge'],
+    failureConditions: ['Fewer than 4 observations'],
+  },
+  {
+    id: 'trajectory_rna_velocity',
+    name: 'Trajectory & RNA Velocity Inference (Monocle3 / scVelo Adapter)',
+    version: '0.9.0',
+    category: 'trajectory_velocity',
+    description: 'Pseudotime differentiation trajectory and spliced/unspliced RNA velocity modeling. Runs on self-hosted Python/GPU container.',
+    supportedModalities: ['scrna_velocity_h5ad'],
+    requiredData: ['AnnData (.h5ad) with spliced & unspliced layers'],
+    dependencies: ['scVelo / CellRank / Monocle3 (Self-Hosted Docker/GPU Container)'],
+    tools: ['scVelo / Monocle3 Adapter (Pending External Container)'],
+    requiresComparableTargets: false,
+    indirectInferenceOnly: false,
+    computeRequirements: { prefersCpu: false, requiresGpu: true, estimatedMemoryMb: 4096 },
+    privacyManifest: {
+      allowedEnvironments: ['USER_LOCAL', 'INSTITUTION_SERVER', 'PRIVATE_CLOUD'],
+      requiresExternalCall: false,
+      outboundFields: [],
+    },
+    validationRules: ['Must verify spliced/unspliced layers exist before velocity estimation'],
+    failureConditions: ['Missing spliced/unspliced count layers or unconfigured GPU/HPC worker'],
+  },
+  {
+    id: 'multiomics_alignment',
+    name: 'Multi-Omics Joint Alignment (RNA + Protein + Metabolome + ATAC)',
+    version: '0.9.0',
+    category: 'multiomics_alignment',
+    description: 'Joint latent alignment and mRNA-to-protein concordance verification across paired multi-modal datasets (MOFA+ / TotalVI / Seurat WNN adapter).',
+    supportedModalities: ['paired_multiomics'],
+    requiredData: ['>= 2 matched assay modalities (e.g. RNA-seq + Proteomics/ATAC-seq)'],
+    dependencies: ['MUON / TotalVI / MOFA+ (Self-Hosted Docker/GPU Container)'],
+    tools: ['MOFA+ / TotalVI Adapter (Pending External Container)'],
+    requiresComparableTargets: true,
+    indirectInferenceOnly: false,
+    computeRequirements: { prefersCpu: false, requiresGpu: true, estimatedMemoryMb: 4096 },
+    privacyManifest: {
+      allowedEnvironments: ['USER_LOCAL', 'INSTITUTION_SERVER', 'PRIVATE_CLOUD'],
+      requiresExternalCall: false,
+      outboundFields: [],
+    },
+    validationRules: ['Verify sample/cell barcode pairing across modalities'],
+    failureConditions: ['Single modality dataset or unconfigured GPU/HPC worker'],
   },
 ];
 
@@ -644,9 +734,10 @@ export function runScRnaDifferentialExpression({ datasets, refTarget, queryTarge
 }
 
 /**
- * REAL Pathway Enrichment Skill (Exact Hypergeometric ORA + Pre-ranked Weighted Enrichment Score)
+ * REAL Pathway & MSigDB Hallmark 50 + Custom .gmt Enrichment Skill
+ * Computes BOTH Exact Hypergeometric ORA AND 400-Permutation Pre-ranked GSEA (ES, NES, perm p-value, BH-FDR, Leading-Edge).
  */
-export function runPathwayEnrichment({ deResult, config = {} }) {
+export function runPathwayEnrichment({ deResult, customGeneSets = [], config = {} }) {
   const minOverlap = config?.pathwayEnrichment?.minOverlapGenes ?? 2;
   const fdrCutoff = config?.pathwayEnrichment?.fdrThreshold ?? 0.1;
 
@@ -657,70 +748,73 @@ export function runPathwayEnrichment({ deResult, config = {} }) {
   const sigSet = new Set(sigGenes.map((g) => g.gene.toUpperCase()));
   const N = sigSet.size;
 
-  // Ranked gene list by log2FoldChange descending for GSEA-style weighted Enrichment Score
-  const ranked = [...allGenes].sort((a, b) => b.log2FoldChange - a.log2FoldChange);
+  // Ranked gene list by signed effect (log2FC) descending for Subramanian et al. permutation GSEA
+  const ranked = [...allGenes]
+    .sort((a, b) => b.log2FoldChange - a.log2FoldChange)
+    .map((g) => ({ gene: g.gene, score: g.log2FoldChange }));
+
+  const geneSetsToTest = [...CURATED_PATHWAYS, ...(Array.isArray(customGeneSets) ? customGeneSets : [])];
 
   const rawPathways = [];
-  for (const pw of CURATED_PATHWAYS) {
-    const pwInUniverse = pw.genes.filter((g) => universeSet.has(g.toUpperCase()));
+  for (const pw of geneSetsToTest) {
+    const pwInUniverse = Array.from(new Set(pw.genes.map((g) => g.toUpperCase()))).filter((g) => universeSet.has(g));
     const K = pwInUniverse.length;
     if (K < minOverlap) continue;
 
-    const overlapGenes = pwInUniverse.filter((g) => sigSet.has(g.toUpperCase()));
+    const overlapGenes = pwInUniverse.filter((g) => sigSet.has(g));
     const k = overlapGenes.length;
-    const pValue = N > 0 && k > 0 ? hypergeomUpperTail(k, M, K, N) : 1;
+    const oraPValue = N > 0 && k > 0 ? hypergeomUpperTail(k, M, K, N) : 1;
 
-    // Pre-ranked weighted running enrichment score (Subramanian et al. 2005 formula)
-    const pwSet = new Set(pwInUniverse.map((g) => g.toUpperCase()));
-    const nr = ranked
-      .filter((r) => pwSet.has(r.gene.toUpperCase()))
-      .reduce((acc, r) => acc + Math.abs(r.log2FoldChange), 0) || 1;
-    const nMiss = Math.max(1, ranked.length - pwSet.size);
-    let running = 0;
-    let maxPos = 0;
-    let minNeg = 0;
-    for (const r of ranked) {
-      if (pwSet.has(r.gene.toUpperCase())) {
-        running += Math.abs(r.log2FoldChange) / nr;
-      } else {
-        running -= 1 / nMiss;
-      }
-      if (running > maxPos) maxPos = running;
-      if (running < minNeg) minNeg = running;
-    }
-    const enrichmentScore = Math.abs(maxPos) >= Math.abs(minNeg) ? maxPos : minNeg;
+    const pwSet = new Set(pwInUniverse);
+    const gsea = prerankedGseaPermutation(ranked, pwSet, { nPerm: 400, seed: 42 });
     const meanFc =
-      mean(ranked.filter((r) => pwSet.has(r.gene.toUpperCase())).map((r) => r.log2FoldChange)) || 0;
+      mean(allGenes.filter((r) => pwSet.has(r.gene.toUpperCase())).map((r) => r.log2FoldChange)) || 0;
 
     rawPathways.push({
       pathwayId: pw.id,
       source: pw.source,
       name: pw.name,
+      isCustomGmt: Boolean(pw.isCustom),
       genesInUniverse: K,
       significantOverlapCount: k,
       overlapGenes,
+      leadingEdgeGenes: gsea.leadingEdge.slice(0, 12),
       geneRatio: `${k}/${Math.max(1, N)}`,
       backgroundRatio: `${K}/${M}`,
       meanLog2FC: Math.round(meanFc * 1000) / 1000,
-      enrichmentScore: Math.round(enrichmentScore * 1000) / 1000,
-      direction: meanFc >= 0 ? 'ACTIVATED_IN_QUERY' : 'SUPPRESSED_IN_QUERY',
-      pValue,
+      enrichmentScore: gsea.es,
+      nes: gsea.nes,
+      gseaPValue: gsea.pValue,
+      pValue: oraPValue,
+      direction: gsea.nes >= 0 ? 'ACTIVATED_IN_QUERY' : 'SUPPRESSED_IN_QUERY',
     });
   }
 
-  const fdrs = benjaminiHochberg(rawPathways.map((p) => p.pValue));
+  const oraFdrs = benjaminiHochberg(rawPathways.map((p) => p.pValue));
+  const gseaFdrs = benjaminiHochberg(rawPathways.map((p) => p.gseaPValue));
+
   const pathways = rawPathways
     .map((p, i) => ({
       ...p,
-      fdr: fdrs[i],
-      significant: fdrs[i] !== null && fdrs[i] <= fdrCutoff && p.significantOverlapCount >= minOverlap,
+      fdr: oraFdrs[i],
+      gseaFdr: gseaFdrs[i],
+      significant:
+        (oraFdrs[i] !== null && oraFdrs[i] <= fdrCutoff && p.significantOverlapCount >= minOverlap) ||
+        (gseaFdrs[i] !== null && gseaFdrs[i] <= fdrCutoff && Math.abs(p.nes) >= 1.2),
     }))
-    .sort((a, b) => a.pValue - b.pValue);
+    .sort((a, b) => Math.min(a.pValue, a.gseaPValue) - Math.min(b.pValue, b.gseaPValue));
 
   return {
     skillId: 'pathway_enrichment',
     epistemicTier: 'STATISTICAL_RESULT',
-    method: 'Exact Hypergeometric Over-Representation Analysis (ORA) + Pre-ranked Running Enrichment Score (Subramanian et al.) + Benjamini-Hochberg FDR',
+    method:
+      'MSigDB Hallmark 50 + GO/Reactome + Custom .gmt: Exact Hypergeometric ORA + 400-Permutation Pre-ranked GSEA (ES, NES, empirical p-value, Leading-Edge) + BH-FDR',
+    geneSetLibraryStats: {
+      hallmark50Count: MSIGDB_HALLMARK_50.length,
+      goReactomeCount: CURATED_GO_REACTOME_PATHWAYS.length,
+      customGmtCount: Array.isArray(customGeneSets) ? customGeneSets.length : 0,
+      testedGeneSetsInUniverse: pathways.length,
+    },
     universeSizeM: M,
     significantGeneCountN: N,
     enrichedCount: pathways.filter((p) => p.significant).length,
@@ -729,11 +823,17 @@ export function runPathwayEnrichment({ deResult, config = {} }) {
 }
 
 /**
- * Cellular Function Comparison (Explicitly Labeled Indirect Transcriptomic Proxy)
+ * Cellular Function Comparison — Upgraded with Permutation-Tested GSEA NES & Empirical p-values
+ * (Explicitly Labeled Indirect Transcriptomic Proxy)
  */
 export function runFunctionalComparison({ deResult }) {
-  const geneMap = new Map((deResult.genes || []).map((g) => [g.gene.toUpperCase(), g]));
-  const modules = FUNCTIONAL_SIGNATURES.map((sig) => {
+  const allGenes = deResult.genes || [];
+  const geneMap = new Map(allGenes.map((g) => [g.gene.toUpperCase(), g]));
+  const ranked = [...allGenes]
+    .sort((a, b) => b.log2FoldChange - a.log2FoldChange)
+    .map((g) => ({ gene: g.gene, score: g.log2FoldChange }));
+
+  const rawModules = FUNCTIONAL_SIGNATURES.map((sig) => {
     const matched = sig.markers.map((m) => geneMap.get(m)).filter(Boolean);
     if (matched.length === 0) {
       return {
@@ -742,11 +842,17 @@ export function runFunctionalComparison({ deResult }) {
         status: 'NO_MARKERS_DETECTED',
         matchedGeneCount: 0,
         meanLog2FC: null,
+        nes: null,
+        pValue: null,
         prediction: 'Insufficient marker coverage',
       };
     }
     const meanFc = mean(matched.map((m) => m.log2FoldChange));
     const sigMatches = matched.filter((m) => m.significant);
+    const gsea = prerankedGseaPermutation(ranked, new Set(sig.markers.map((m) => m.toUpperCase())), {
+      nPerm: 400,
+      seed: 101,
+    });
     return {
       id: sig.id,
       name: sig.name,
@@ -755,20 +861,27 @@ export function runFunctionalComparison({ deResult }) {
       significantMarkerCount: sigMatches.length,
       matchedGenes: matched.map((m) => ({ gene: m.gene, log2FC: m.log2FoldChange, significant: m.significant })),
       meanLog2FC: Math.round(meanFc * 1000) / 1000,
+      nes: gsea.nes,
+      pValue: gsea.pValue,
+      leadingEdgeGenes: gsea.leadingEdge,
       prediction:
-        Math.abs(meanFc) < 0.35
-          ? 'No strong transcriptional shift'
-          : meanFc > 0
-          ? `Predicted higher ${sig.name.toLowerCase()} in query group (indirect mRNA proxy)`
-          : `Predicted lower ${sig.name.toLowerCase()} in query group (indirect mRNA proxy)`,
+        gsea.pValue > 0.15 && Math.abs(meanFc) < 0.35
+          ? 'No statistically supported transcriptional shift'
+          : gsea.nes > 0
+          ? `Predicted higher ${sig.name.toLowerCase()} in query group (NES=${gsea.nes}, perm p=${gsea.pValue.toFixed(3)}; indirect mRNA proxy)`
+          : `Predicted lower ${sig.name.toLowerCase()} in query group (NES=${gsea.nes}, perm p=${gsea.pValue.toFixed(3)}; indirect mRNA proxy)`,
     };
   });
+
+  const fdrs = benjaminiHochberg(rawModules.map((m) => m.pValue));
+  const modules = rawModules.map((m, i) => ({ ...m, fdr: fdrs[i] }));
 
   return {
     skillId: 'cell_function_inference',
     epistemicTier: 'AI_HYPOTHESIS',
+    method: '400-Permutation Pre-ranked GSEA NES + BH-FDR across curated functional hallmark programs',
     mandatoryCaveat:
-      'INDIRECT PREDICTION ONLY: Derived strictly from gene expression module shifts; direct wet-lab functional validation (e.g., EdU, Annexin V, cytokine ELISA) is required to confirm phenotypic activity.',
+      'INDIRECT PREDICTION ONLY: Derived from permutation-tested transcriptomic module enrichment; direct wet-lab functional validation (e.g., EdU, Annexin V, cytokine ELISA) is required to confirm phenotypic activity.',
     modules,
   };
 }

@@ -63,6 +63,7 @@ export const ComparisonWizard: React.FC<{
   const [dbConnector, setDbConnector] = useState('ncbi_geo');
   const [dbQuery, setDbQuery] = useState('GSE157994');
   const [dbResults, setDbResults] = useState<any>(null);
+  const [gmtText, setGmtText] = useState('');
 
   // Step 3 Checkpoint 1 inputs
   const [speciesOverride, setSpeciesOverride] = useState('');
@@ -178,6 +179,48 @@ export const ComparisonWizard: React.FC<{
     try {
       const res = await apiRequest(`/api/v1/databases/query?connector=${encodeURIComponent(dbConnector)}&q=${encodeURIComponent(dbQuery)}`);
       setDbResults(res);
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Step 2E: Attach Custom .gmt Gene Sets (file upload or pasted Broad .gmt text)
+  const handleGmtFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !comparison) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await apiRequest<{ comparison: ComparisonRecord; addedCount: number }>(
+        `/api/v1/comparisons/${comparison.id}/gene-sets`,
+        { method: 'POST', body: fd, isFormData: true }
+      );
+      syncComparison(res.comparison);
+      setInfoMsg(`Attached ${res.addedCount} custom gene set(s) from "${file.name}" for GSEA NES & Hypergeometric ORA.`);
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setBusy(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleAttachGmtText = async () => {
+    if (!comparison || !gmtText.trim()) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const res = await apiRequest<{ comparison: ComparisonRecord; addedCount: number }>(
+        `/api/v1/comparisons/${comparison.id}/gene-sets`,
+        { method: 'POST', body: { gmtText: gmtText.trim(), sourceName: 'Pasted Custom GMT' } }
+      );
+      syncComparison(res.comparison);
+      setGmtText('');
+      setInfoMsg(`Attached ${res.addedCount} custom gene set(s) to this comparison for GSEA NES & ORA.`);
     } catch (err: any) {
       setErrorMsg(err.message);
     } finally {
@@ -479,6 +522,50 @@ export const ComparisonWizard: React.FC<{
             )}
           </div>
 
+          {/* E. Optional Custom .gmt Gene Set Upload / Paste */}
+          <div className="surface-card">
+            <div className="row-between" style={{ marginBottom: 8 }}>
+              <div className="row-gap">
+                <FileUp size={17} color="var(--accent-teal)" />
+                <h3>E. Optional Custom Gene Sets (.gmt — Broad Institute Format)</h3>
+              </div>
+              <span className="badge badge-teal">
+                Built-in: MSigDB Hallmark 50 + GO/Reactome ({(overview?.geneSetLibrary?.hallmark50Count || 50) + (overview?.geneSetLibrary?.goReactomeCount || 11)}) · Custom: {comparison.customGeneSets?.length || 0}
+              </span>
+            </div>
+            <p style={{ fontSize: 12.5, color: 'var(--ink-muted)', marginTop: 0 }}>
+              Upload a <code>.gmt</code> file or paste tab-delimited lines (<code>SET_NAME&#9;DESCRIPTION&#9;GENE1&#9;GENE2...</code>). Custom gene sets are evaluated alongside Hallmark 50 with 400-permutation Pre-ranked GSEA (ES/NES/FDR) and exact Hypergeometric ORA.
+            </p>
+            <div className="grid-2">
+              <div className="field-group" style={{ marginBottom: 0 }}>
+                <label className="field-label" htmlFor="gmt-file-upload">Upload .gmt File</label>
+                <input id="gmt-file-upload" type="file" accept=".gmt,.txt,.tsv" onChange={handleGmtFileUpload} disabled={busy} />
+              </div>
+              <div className="field-group" style={{ marginBottom: 0 }}>
+                <label className="field-label" htmlFor="gmt-paste-text">Or Paste Tab-Delimited .gmt Lines</label>
+                <div className="row-gap" style={{ alignItems: 'flex-start' }}>
+                  <textarea
+                    id="gmt-paste-text"
+                    className="textarea"
+                    style={{ minHeight: 58, fontFamily: 'monospace', fontSize: 11.5 }}
+                    placeholder={'MY_CUSTOM_ISG_PANEL\tLab custom antiviral set\tISG15\tIFIT1\tMX1\tOAS1\tSTAT1'}
+                    value={gmtText}
+                    onChange={(e) => setGmtText(e.target.value)}
+                  />
+                  <button type="button" className="btn btn-sm" onClick={handleAttachGmtText} disabled={busy || !gmtText.trim()}>
+                    Add GMT
+                  </button>
+                </div>
+              </div>
+            </div>
+            {(comparison.customGeneSets || []).length > 0 && (
+              <div style={{ marginTop: 8, fontSize: 12, color: 'var(--ink-secondary)' }}>
+                <strong>Attached Custom Sets:</strong>{' '}
+                {(comparison.customGeneSets || []).map((g) => `${g.name} (${g.genes.length} genes)`).join(' · ')}
+              </div>
+            )}
+          </div>
+
           {/* Attached Datasets Summary */}
           <div className="surface-card">
             <div className="row-between">
@@ -537,7 +624,7 @@ export const ComparisonWizard: React.FC<{
               <strong>Checkpoint 1 — Data Standardization, Semantic Mapping & Quality Control</strong>
             </div>
             <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-              Inspect auto-detected format, units, species, and quality checks. Uncertain mappings are never silently decided by an LLM—confirm or override below before Cell Identification.
+              Parsed deterministically by local bioinformatics rules and curated biological ontologies (HGNC / NCBI Taxonomy). Low-confidence semantic mappings (&lt;85%) or QC warnings pause here for researcher confirmation before Cell Identification.
             </p>
           </div>
 

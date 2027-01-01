@@ -27,11 +27,18 @@ Unlike conversational AI wrappers, UCCA uses a deterministic, checkpointed multi
    - Target Resolver, Data Availability Analyzer, Biological & Technical Comparability Assessor (`DIRECTLY_COMPARABLE` → `NOT_COMPARABLE`), Dynamic Skill Router, and Plan Validator (**Checkpoint 3**).
    - Blocks incompatible comparisons (e.g., cross-species without orthology mapping or Bulk vs unaggregated scRNA-seq) and marks missing-modality skills as `UNAVAILABLE`.
 
-5. **Real Scientific Computation (Cross-Validated Against Python `scipy.stats` to `< 1e-6`)**
-   - **Bulk RNA-seq**: Library-size CPM → `log2(CPM+1)` → Welch's two-sample t-test → Benjamini-Hochberg FDR → Leave-One-Out (LOO) robustness → 2D PCA. Refuses parametric p-values when $n < 2$.
-   - **scRNA-seq**: Per-cell CP10K + `log2(x+1)` → Mann-Whitney U / Wilcoxon rank-sum test (tie-corrected) → BH-FDR → `% expressed` → pseudobulk warnings → 2D PCA.
-   - **Pathway Enrichment**: Exact Hypergeometric Over-Representation Analysis (ORA) + Pre-ranked Running Enrichment Score against curated **GO Biological Process & Reactome** pathways.
-   - **Functional & Metabolic Modules**: Strictly tagged by Epistemic Tier (`DIRECT_OBSERVATION`, `STATISTICAL_RESULT`, `DATABASE_ANNOTATION`, `LITERATURE_EVIDENCE`, `AI_HYPOTHESIS`).
+5. **Real Scientific Computation (Cross-Validated Against Python `scipy.stats` to `< 1e-5` / `< 1e-6`, 16 Registered Skills)**
+   - **Bulk RNA-seq**: Exact **DESeq2 Median-of-Ratios** size factors → `log2(x+1)` → Welch's two-sample t-test → Benjamini-Hochberg FDR → Leave-One-Out (LOO) robustness → 2D Jacobi PCA. Refuses parametric p-values when $n < 2$.
+   - **scRNA-seq**: Per-cell CP10K + `log1p` → Mann-Whitney U / Wilcoxon rank-sum test (tie-corrected) → BH-FDR → `% expressed` → pseudobulk warnings → 2D PCA.
+   - **Pathway Enrichment (v1.1)**: Complete **MSigDB Hallmark 50 (50 sets)** + curated **GO/Reactome (11 sets)** + **Custom User `.gmt` Upload/Paste** (`POST /api/v1/comparisons/:id/gene-sets`), evaluated via Exact Hypergeometric ORA + **400-Permutation Pre-ranked GSEA** (`ES`, `NES`, empirical p-value, BH-FDR, Leading-Edge genes).
+   - **5 Advanced Lightweight Scientific Skills (v1.1, Active on CPU)**:
+     1. **Upstream TF Regulon Activity**: DoRothEA / decoupler-style Univariate Linear Model (ULM) OLS regression + Student-t + BH-FDR.
+     2. **Cell–Cell Communication (Ligand–Receptor)**: CellPhoneDB / CellChat-lite directed `Sender → Receiver` geometric mean score + 300-step cell-label permutation p-value.
+     3. **Cell Cycle Phase Scoring**: Tirosh et al. (2016) / Seurat `G1/S/G2M` classification + Chi-square & Welch confounding test + automatic **Cell-Cycle Confounding Alert**.
+     4. **Cell Fate & Stress State Assessment**: 6 biological state axes (Stemness, Senescence/SASP, T-Cell Exhaustion, Mitochondrial/Oxidative Stress, Ferroptosis, Hypoxia) via AUCell-style rank-percentile + z-score test.
+     5. **Co-Expression Network & Hub Gene Discovery**: WGCNA-lite exact Spearman correlation network ($|\rho| \ge 0.70, p \le 0.05$) + positive module detection + weighted degree centrality ($k_{\text{Total}}$) Hub ranking.
+   - **Heavyweight Self-Hosted/GPU Adapters**: `trajectory_rna_velocity` (scVelo/Monocle3), `multiomics_alignment` (MOFA+/TotalVI), `morphology_comparison` (CellProfiler), and `spatial_analysis` (Squidpy) — clearly marked `PENDING_EXTERNAL_CONTAINER` until deployed in self-hosted GPU/Docker containers.
+   - **Epistemic Integrity**: Every output is tagged (`DIRECT_OBSERVATION`, `STATISTICAL_RESULT`, `DATABASE_ANNOTATION`, `LITERATURE_EVIDENCE`, or `AI_HYPOTHESIS`).
 
 6. **Hybrid Privacy, Compute Router & Track B Developer Optimization Console**
    - **Fail-Closed Privacy Router** enforcing 3-level External Authorization (Service, Data, Task) and blocking raw matrices / PHI egress.

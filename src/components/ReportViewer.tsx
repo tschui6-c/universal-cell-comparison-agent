@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Download, FileSpreadsheet, MessageSquarePlus, Printer } from 'lucide-react';
-import { PCAPlot, PathwayDotPlot, VolcanoPlot } from './ScientificCharts';
+import {
+  CellCycleBarChart,
+  CoexpressionNetworkView,
+  PCAPlot,
+  PathwayDotPlot,
+  TFRegulonChart,
+  VolcanoPlot,
+} from './ScientificCharts';
 import { apiRequest } from '../lib/api';
 
 const EPISTEMIC_BADGES: Record<string, { label: string; cls: string }> = {
@@ -33,8 +40,14 @@ export const ReportViewer: React.FC<{
   }
 
   const s = report.sections;
-  const primaryDe = s['12_statisticalResults']?.differentialExpression?.[0] || null;
-  const pathwayRes = s['12_statisticalResults']?.pathwayEnrichment || null;
+  const statSec = s['12_statisticalResults'] || {};
+  const primaryDe = statSec.differentialExpression?.[0] || null;
+  const pathwayRes = statSec.pathwayEnrichment || null;
+  const tfRes = statSec.tfRegulonActivity || null;
+  const commRes = statSec.cellCellCommunication || null;
+  const cycleRes = statSec.cellCycleScoring || null;
+  const stateRes = statSec.cellStateAssessment || null;
+  const coexpRes = statSec.coexpressionHubNetwork || null;
   const interp = s['13_biologicalInterpretation'] || {};
   const lit = s['14_literatureEvidence'] || {};
 
@@ -97,7 +110,7 @@ export const ReportViewer: React.FC<{
         <div className="row-between">
           <div>
             <span className="badge badge-teal" style={{ marginBottom: 6 }}>
-              16-SECTION REPRODUCIBLE SCIENTIFIC REPORT
+              16-SECTION REPRODUCIBLE SCIENTIFIC REPORT ({s['10_toolsAndVersions']?.platformVersion || 'UCCA v1.1.0'})
             </span>
             <h2>{s['1_researchObjective']?.comparisonTitle || 'Cell Comparison Report'}</h2>
             <p style={{ margin: '4px 0 0', color: 'var(--ink-secondary)' }}>
@@ -135,8 +148,120 @@ export const ReportViewer: React.FC<{
         </div>
       )}
 
-      {/* Pathway Enrichment Dotplot */}
-      {pathwayRes && <PathwayDotPlot pathways={pathwayRes.pathways} />}
+      {/* MSigDB Hallmark 50 + GO/Reactome + Custom GMT Enrichment */}
+      {pathwayRes && (
+        <PathwayDotPlot pathways={pathwayRes.pathways} libraryStats={pathwayRes.geneSetLibraryStats} />
+      )}
+
+      {/* NEW v1.1 SKILLS PANEL: Upstream TF Regulon Activity + Cell Cycle Phase Confounding */}
+      {(tfRes || cycleRes) && (
+        <div className="grid-2">
+          {tfRes && <TFRegulonChart tfResult={tfRes} />}
+          {cycleRes && <CellCycleBarChart cycleResult={cycleRes} />}
+        </div>
+      )}
+
+      {/* NEW v1.1 SKILLS PANEL: Cell Fate & Stress States (6 Axes) + Ligand-Receptor Cell-Cell Communication */}
+      {(stateRes || commRes) && (
+        <div className="grid-2">
+          {stateRes && (
+            <div className="surface-card" style={{ marginTop: 0 }}>
+              <div className="row-between" style={{ marginBottom: 8 }}>
+                <h3>Cell Fate & Stress States (AUCell Rank-AUC + Z-Test)</h3>
+                <span className="badge badge-amber">6 CORE AXES</span>
+              </div>
+              <p style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 0 }}>{stateRes.caveat}</p>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>State Program</th>
+                      <th>Delta Z</th>
+                      <th>Rank-AUC</th>
+                      <th>FDR</th>
+                      <th>Shift</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(stateRes.states || []).map((st: any) => (
+                      <tr key={st.id}>
+                        <td>
+                          <strong>{st.name}</strong>
+                          <div className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                            {st.matchedGenes?.length ? st.matchedGenes.slice(0, 5).join(', ') : 'No markers in panel'}
+                          </div>
+                        </td>
+                        <td className="mono">{st.deltaScore !== null ? (st.deltaScore > 0 ? `+${st.deltaScore}` : st.deltaScore) : '—'}</td>
+                        <td className="mono" style={{ fontSize: 11 }}>
+                          {st.refRankAuc !== undefined && st.refRankAuc !== null ? `${st.refRankAuc}→${st.queryRankAuc}` : '—'}
+                        </td>
+                        <td className="mono" style={{ fontSize: 11 }}>{st.fdr !== null && st.fdr !== undefined ? st.fdr.toExponential(2) : '—'}</td>
+                        <td>
+                          <span className={`badge ${st.direction === 'ELEVATED_IN_QUERY' ? 'badge-crimson' : st.direction === 'LOWER_IN_QUERY' ? 'badge-blue' : 'badge-slate'}`}>
+                            {st.direction || st.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {commRes && (
+            <div className="surface-card" style={{ marginTop: 0 }}>
+              <div className="row-between" style={{ marginBottom: 8 }}>
+                <h3>Cell-Cell Communication (Ligand → Receptor)</h3>
+                <span className="badge badge-blue">CellPhoneDB-lite</span>
+              </div>
+              <p style={{ fontSize: 11.5, color: 'var(--ink-muted)', marginTop: 0 }}>
+                {commRes.note || commRes.caveat}
+              </p>
+              {(commRes.interactions || []).length === 0 ? (
+                <p style={{ color: 'var(--ink-muted)', fontSize: 12.5, margin: 0 }}>
+                  No cognate ligand-receptor pairs exceeded expression thresholds ({commRes.testedPairsCount || 0} pairs present in feature panel).
+                </p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Sender → Receiver</th>
+                        <th>Ligand → Receptor</th>
+                        <th>Score</th>
+                        <th>Perm p</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {commRes.interactions.slice(0, 10).map((it: any) => (
+                        <tr key={it.interactionId}>
+                          <td style={{ fontSize: 12 }}>
+                            <strong>{it.senderLabel}</strong> → <strong>{it.receiverLabel}</strong>
+                            <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{it.pathway}</div>
+                          </td>
+                          <td className="mono" style={{ fontWeight: 600 }}>
+                            {it.ligand} → {it.receptor}
+                          </td>
+                          <td className="mono">{it.communicationScore}</td>
+                          <td className="mono">
+                            <span className={`badge ${it.significant ? 'badge-teal' : 'badge-slate'}`}>
+                              p={it.pValue.toFixed(3)}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* NEW v1.1 SKILLS PANEL: Co-Expression Hub Gene Network */}
+      {coexpRes && <CoexpressionNetworkView coexpResult={coexpRes} />}
 
       {/* Evidence-Tiered Biological Interpretation (Section 13) */}
       <div className="surface-card">

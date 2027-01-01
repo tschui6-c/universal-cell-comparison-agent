@@ -127,6 +127,60 @@ export function analyzeDataAvailability(targets, datasets) {
       status: targets.length >= 2 ? 'AVAILABLE' : 'PENDING',
       reason: 'Traceable PubMed/database literature cross-referencing available once targets are defined.',
     },
+    {
+      dimension: 'tf_regulon',
+      label: 'Upstream Transcription Factor Activity (DoRothEA / ULM)',
+      status: hasExpression && !(hasBulk && hasScRna) ? 'AVAILABLE' : hasExpression ? 'INCOMPATIBLE' : 'MISSING',
+      reason: hasExpression
+        ? 'Genome-wide differential log2FC available for signed TF-target regulon linear modeling.'
+        : 'Requires RNA-seq gene expression differential results.',
+    },
+    {
+      dimension: 'cell_communication',
+      label: 'Cell-Cell Communication / Ligand-Receptor Inference',
+      status: hasExpression && targets.length >= 2 ? 'AVAILABLE' : 'MISSING',
+      reason:
+        hasExpression && targets.length >= 2
+          ? 'Multi-population expression matrix ready for directed Sender -> Receiver Ligand-Receptor permutation inference.'
+          : 'Requires >= 2 expression populations to infer intercellular signaling.',
+    },
+    {
+      dimension: 'cell_cycle',
+      label: 'Cell Cycle Phase Scoring (G1 / S / G2M)',
+      status: hasExpression ? 'AVAILABLE' : 'MISSING',
+      reason: hasExpression
+        ? 'Expression matrix ready for Tirosh et al. S/G2M cell-cycle scoring and proliferation confounding check.'
+        : 'Requires gene expression measurements.',
+    },
+    {
+      dimension: 'cell_states',
+      label: 'Cell Fate & Stress State Assessment (6 Axes)',
+      status: hasExpression ? 'AVAILABLE' : 'MISSING',
+      reason: hasExpression
+        ? 'Ready for AUCell-style rank-percentile scoring across Stemness, Senescence, Exhaustion, Mito/OxStress, Ferroptosis, and Hypoxia.'
+        : 'Requires gene expression measurements.',
+    },
+    {
+      dimension: 'coexpression_network',
+      label: 'Co-Expression Network & Hub Gene Discovery (WGCNA-lite)',
+      status: hasExpression || hasProteomics ? 'AVAILABLE' : 'MISSING',
+      reason:
+        hasExpression || hasProteomics
+          ? 'Database-agnostic Spearman correlation network & weighted Hub gene centrality ready.'
+          : 'Requires expression or proteomics matrix with >= 4 observations.',
+    },
+    {
+      dimension: 'trajectory_velocity',
+      label: 'Trajectory & RNA Velocity (Monocle3 / scVelo)',
+      status: modalities.has('scrna_velocity_h5ad') ? 'AVAILABLE' : 'MISSING',
+      reason: 'Requires AnnData (.h5ad) with spliced/unspliced layers and self-hosted GPU/HPC container.',
+    },
+    {
+      dimension: 'multiomics_alignment',
+      label: 'Multi-Omics Joint Alignment (MOFA+ / TotalVI)',
+      status: modalities.size >= 2 && hasExpression && (hasProteomics || hasMetabolomics) ? 'AVAILABLE' : 'MISSING',
+      reason: 'Requires paired multi-modal assays (RNA + Proteomics/Metabolomics/ATAC) and GPU/HPC container.',
+    },
   ];
 
   return records;

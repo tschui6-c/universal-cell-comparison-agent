@@ -19,6 +19,11 @@ export function generateComparisonReport({
   const pathwayRes = executionResults.pathwayEnrichment || null;
   const functionalRes = executionResults.functionalComparison || null;
   const metabolicRes = executionResults.metabolicComparison || null;
+  const tfRes = executionResults.tfRegulonActivity || null;
+  const commRes = executionResults.cellCellCommunication || null;
+  const cycleRes = executionResults.cellCycleScoring || null;
+  const stateRes = executionResults.cellStateAssessment || null;
+  const coexpRes = executionResults.coexpressionHubNetwork || null;
   const enrichmentMeta = executionResults.proteinAndLiterature || { uniprotAnnotations: [], literatureCitations: [] };
 
   const observations = [];
@@ -54,18 +59,57 @@ export function generateComparisonReport({
   }
 
   if (pathwayRes) {
-    const topPws = (pathwayRes.pathways || []).filter((p) => p.significant).slice(0, 5);
+    const topPws = (pathwayRes.pathways || []).filter((p) => p.significant).slice(0, 6);
     if (topPws.length > 0) {
       statisticalFindings.push({
         epistemicTier: 'STATISTICAL_RESULT',
         method: pathwayRes.method,
-        statement: `Hypergeometric ORA & pre-ranked enrichment identified ${topPws.length} enriched pathway(s) across gene universe M=${pathwayRes.universeSizeM}: ${topPws
-          .map((p) => `${p.name} [${p.pathwayId}, p=${p.pValue.toExponential(2)}, FDR=${p.fdr.toExponential(2)}, overlap=${p.overlapGenes.join('/')}]`)
+        statement: `MSigDB Hallmark 50 + GO/Reactome + Custom GMT enrichment identified ${pathwayRes.enrichedCount} significant gene set(s) (universe M=${pathwayRes.universeSizeM}): ${topPws
+          .map((p) => `${p.name} [${p.pathwayId}, NES=${p.nes ?? p.enrichmentScore}, ORA-FDR=${p.fdr?.toExponential(2) ?? 'N/A'}]`)
           .join('; ')}.`,
       });
     } else {
-      limitations.push('No curated GO/Reactome pathways crossed significance thresholds for the current gene set size.');
+      limitations.push('No MSigDB Hallmark / GO / Reactome / custom GMT gene sets crossed significance thresholds for the current gene universe.');
     }
+  }
+
+  if (tfRes?.regulators?.length) {
+    const topTfs = tfRes.regulators.filter((r) => r.significant).slice(0, 4);
+    if (topTfs.length > 0) {
+      statisticalFindings.push({
+        epistemicTier: 'STATISTICAL_RESULT',
+        method: tfRes.method,
+        statement: `Upstream TF Regulon inference detected ${topTfs.length} significantly modulated master regulator(s): ${topTfs
+          .map((t) => `${t.tf} (activity=${t.activityScore}, FDR=${t.fdr?.toExponential(2)}, ${t.direction})`)
+          .join('; ')}.`,
+      });
+    }
+  }
+
+  if (commRes?.interactions?.length) {
+    const topComm = commRes.interactions.slice(0, 3);
+    statisticalFindings.push({
+      epistemicTier: 'STATISTICAL_RESULT',
+      method: commRes.method,
+      statement: `Ligand-Receptor communication detected ${commRes.detectedInteractionsCount} directed signaling edge(s) across ${commRes.testedPairsCount} tested pairs; top axis: ${topComm
+        .map((c) => `${c.senderLabel} [${c.ligand}] -> ${c.receiverLabel} [${c.receptor}] (score=${c.communicationScore}, p=${c.pValue.toFixed(3)})`)
+        .join('; ')}.`,
+    });
+  }
+
+  if (cycleRes?.confoundingAlert) {
+    limitations.push(cycleRes.confoundingMessage);
+  }
+
+  if (coexpRes?.hubGenes?.length) {
+    const topHubs = coexpRes.hubGenes.slice(0, 5);
+    statisticalFindings.push({
+      epistemicTier: 'STATISTICAL_RESULT',
+      method: coexpRes.method,
+      statement: `Database-agnostic Spearman co-expression network discovered ${coexpRes.moduleCount} module(s) and ${coexpRes.edgeCount} significant edge(s); top Hub genes: ${topHubs
+        .map((h) => `${h.gene} (kTotal=${h.weightedCentrality}, deg=${h.degree}, ${h.moduleId})`)
+        .join(', ')}.`,
+    });
   }
 
   // 3. Database annotations (Cell Ontology + UniProt)
@@ -90,12 +134,20 @@ export function generateComparisonReport({
   // 4. Clearly labeled indirect hypotheses
   if (functionalRes?.modules) {
     for (const mod of functionalRes.modules) {
-      if (mod.status === 'COMPUTED_INDIRECT_PROXY' && mod.meanLog2FC !== null && Math.abs(mod.meanLog2FC) >= 0.5) {
+      if (mod.status === 'COMPUTED_INDIRECT_PROXY' && mod.meanLog2FC !== null && Math.abs(mod.meanLog2FC) >= 0.4) {
         hypotheses.push({
           epistemicTier: 'AI_HYPOTHESIS',
-          statement: `${mod.prediction} (mean signature log2FC = ${mod.meanLog2FC} across ${mod.matchedGeneCount} marker genes). Requires direct wet-lab functional confirmation.`,
+          statement: `${mod.prediction} (mean log2FC = ${mod.meanLog2FC} across ${mod.matchedGeneCount} markers). Requires direct wet-lab functional confirmation.`,
         });
       }
+    }
+  }
+  if (stateRes?.states) {
+    for (const st of stateRes.states.filter((x) => x.significant)) {
+      hypotheses.push({
+        epistemicTier: 'AI_HYPOTHESIS',
+        statement: `Cell State "${st.name}" is ${st.direction} (delta z=${st.deltaScore}, rank-AUC ${st.refRankAuc} -> ${st.queryRankAuc}, FDR=${st.fdr?.toExponential(2)}).`,
+      });
     }
   }
 
@@ -192,7 +244,7 @@ export function generateComparisonReport({
       },
       '10_toolsAndVersions': {
         title: '10. Tools, Software & Versions',
-        platformVersion: 'UCCA v1.0.0',
+        platformVersion: 'UCCA v1.1.0',
         configVersion: configVersionTag,
         tools: (plan.skillAssignments || [])
           .filter((s) => s.selectionStatus === 'SELECTED')
@@ -209,6 +261,11 @@ export function generateComparisonReport({
         differentialExpression: deResults,
         pathwayEnrichment: pathwayRes,
         metabolicComparison: metabolicRes,
+        tfRegulonActivity: tfRes,
+        cellCellCommunication: commRes,
+        cellCycleScoring: cycleRes,
+        cellStateAssessment: stateRes,
+        coexpressionHubNetwork: coexpRes,
       },
       '13_biologicalInterpretation': {
         title: '13. Evidence-Tiered Biological Interpretation',

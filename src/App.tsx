@@ -348,8 +348,10 @@ export const App: React.FC = () => {
               </div>
               <div className="stat-card">
                 <div className="stat-label">Registered Scientific Skills</div>
-                <div className="stat-value">{overview?.skillRegistry?.length ?? 9}</div>
-                <div className="stat-meta">Dynamic modality-aware router</div>
+                <div className="stat-value">{overview?.skillRegistry?.length ?? 16}</div>
+                <div className="stat-meta">
+                  Hallmark {overview?.geneSetLibrary?.hallmark50Count ?? 50} + GO/Reactome + .gmt
+                </div>
               </div>
               <div className="stat-card">
                 <div className="stat-label">Active Compute Infrastructure</div>

@@ -13,8 +13,30 @@ import { resetTestDb } from '../../src_server/storage/store.js';
 import { inspectAndOptimizeDataset } from '../../src_server/optimization/engine.js';
 import { identifyCellCandidates } from '../../src_server/cell_selection/engine.js';
 import { assessComparability, buildAndValidateComparisonPlan, resolveComparisonTargets } from '../../src_server/planning/engine.js';
-import { benjaminiHochberg, hypergeomUpperTail, mannWhitneyU, welchTTest } from '../../src_server/skills/stats.js';
-import { runBulkDifferentialExpression, runPathwayEnrichment, runScRnaDifferentialExpression } from '../../src_server/skills/registry.js';
+import {
+  benjaminiHochberg,
+  hypergeomUpperTail,
+  mannWhitneyU,
+  prerankedGseaPermutation,
+  spearmanCorrelation,
+  welchTTest,
+} from '../../src_server/skills/stats.js';
+import {
+  ALL_BUILTIN_GENE_SETS,
+  MSIGDB_HALLMARK_50,
+  SKILL_CATALOG,
+  parseGmtContent,
+  runBulkDifferentialExpression,
+  runPathwayEnrichment,
+  runScRnaDifferentialExpression,
+} from '../../src_server/skills/registry.js';
+import {
+  runCellCellCommunication,
+  runCellCycleScoring,
+  runCellStateAssessment,
+  runCoexpressionHubNetwork,
+  runTfRegulonActivity,
+} from '../../src_server/skills/advancedSkills.js';
 import { evaluatePrivacyRouting, sanitizeForDeveloperMetadata } from '../../src_server/privacy/router.js';
 import { validateContentSafety, validateSafeUrl } from '../../src_server/ingestion/urlSecurity.js';
 
@@ -375,12 +397,22 @@ describe('5. End-to-End REST API, Checkpoints, Tenant Isolation & Developer Gove
     const crossTenant = await req('GET', `/api/v1/comparisons/${cmpId}`, { token: otherResearcher });
     assert.equal(crossTenant.status, 403);
 
-    // 2. Attach benchmark dataset
+    // 2. Attach benchmark dataset + Custom .gmt gene set
     const attached = await req('POST', `/api/v1/comparisons/${cmpId}/datasets`, {
       token: researcher,
       body: { benchmarkId: 'bulk_interferon_response', sensitivityTier: 'PUBLIC' },
     });
     assert.equal(attached.status, 201);
+
+    const gmtAttach = await req('POST', `/api/v1/comparisons/${cmpId}/gene-sets`, {
+      token: researcher,
+      body: {
+        sourceName: 'Lab_ISG_Panel.gmt',
+        gmtText: 'CUSTOM_LAB_ISG_CORE\tCurated lab interferon panel\tISG15\tIFIT1\tIFIT3\tMX1\tOAS1\tSTAT1\tIRF7',
+      },
+    });
+    assert.equal(gmtAttach.status, 201);
+    assert.equal(gmtAttach.json.addedCount, 1);
 
     // 3. Confirm Checkpoint 1
     const cp1 = await req('POST', `/api/v1/comparisons/${cmpId}/optimize-data`, {
@@ -409,6 +441,10 @@ describe('5. End-to-End REST API, Checkpoints, Tenant Isolation & Developer Gove
     const planned = await req('POST', `/api/v1/comparisons/${cmpId}/plan`, { token: researcher, body: {} });
     assert.equal(planned.status, 200);
     assert.equal(planned.json.plan.validator.canExecute, true);
+    const trajSkill = planned.json.plan.skillAssignments.find((s) => s.skillId === 'trajectory_rna_velocity');
+    const multiSkill = planned.json.plan.skillAssignments.find((s) => s.skillId === 'multiomics_alignment');
+    assert.equal(trajSkill.selectionStatus, 'UNAVAILABLE');
+    assert.equal(multiSkill.selectionStatus, 'UNAVAILABLE');
 
     const planConfirm = await req('POST', `/api/v1/comparisons/${cmpId}/plan/confirm`, {
       token: researcher,
@@ -416,7 +452,7 @@ describe('5. End-to-End REST API, Checkpoints, Tenant Isolation & Developer Gove
     });
     assert.equal(planConfirm.status, 200);
 
-    // 6. Execute scientific analysis & fetch 16-section report
+    // 6. Execute scientific analysis & fetch 16-section report (verifying v1.1 skills + custom GMT)
     const executed = await req('POST', `/api/v1/comparisons/${cmpId}/execute`, { token: researcher });
     assert.equal(executed.status, 200);
     assert.equal(executed.json.comparison.state, 'COMPLETED');
@@ -424,6 +460,22 @@ describe('5. End-to-End REST API, Checkpoints, Tenant Isolation & Developer Gove
     const reportRes = await req('GET', `/api/v1/comparisons/${cmpId}/report`, { token: researcher });
     assert.equal(reportRes.status, 200);
     assert.equal(Object.keys(reportRes.json.report.sections).length, 16);
+    const sec12 = reportRes.json.report.sections['12_statisticalResults'];
+    assert.ok(sec12.pathwayEnrichment.pathways.some((p) => p.isCustomGmt && p.pathwayId === 'CUSTOM_LAB_ISG_CORE'));
+    assert.ok(sec12.tfRegulonActivity.regulators.length >= 2);
+    assert.equal(sec12.cellCycleScoring.confoundingAlert, true);
+    assert.equal(sec12.cellStateAssessment.states.length, 6);
+    assert.ok(sec12.coexpressionHubNetwork.hubGenes.length >= 1);
+
+    // Sandbox preview endpoint also exposes full v1.1 outputs
+    const preview = await req('POST', '/api/v1/sandbox/benchmark-preview', {
+      body: {
+        benchmarkId: 'scrna_pbmc_subset',
+        customGmtText: 'CUSTOM_BCELL_PANEL\tB cell check\tMS4A1\tCD79A\tCD79B\tHLA-DRA',
+      },
+    });
+    assert.equal(preview.status, 200);
+    assert.ok(preview.json.report.sections['12_statisticalResults'].cellCellCommunication.interactions.length >= 1);
 
     // 7. Submit researcher feedback
     const fbRes = await req('POST', `/api/v1/comparisons/${cmpId}/feedback`, {
@@ -478,5 +530,117 @@ describe('5. End-to-End REST API, Checkpoints, Tenant Isolation & Developer Gove
     });
     assert.equal(rbRes.status, 200);
     assert.equal(rbRes.json.configurationVersion.versionTag, 'v1.0.0');
+  });
+});
+
+describe('6. UCCA v1.1 Upgrade: MSigDB Hallmark 50, Custom .gmt, Permutation GSEA NES & 5 New Scientific Skills', () => {
+  it('ships complete MSigDB Hallmark 50 (50 sets), 61 built-in sets, 16 registered skills, and parses custom .gmt', () => {
+    assert.equal(MSIGDB_HALLMARK_50.length, 50);
+    assert.equal(ALL_BUILTIN_GENE_SETS.length, 61);
+    assert.equal(SKILL_CATALOG.length, 16);
+
+    const customSets = parseGmtContent(
+      'CUSTOM_ANTIVIRAL\tLab ISG panel\tISG15\tIFIT1\tMX1\tOAS1\tSTAT1\nEMPTY_LINE\tDesc\tONLY_ONE\n',
+      'lab.gmt'
+    );
+    assert.equal(customSets.length, 1);
+    assert.equal(customSets[0].id, 'CUSTOM_ANTIVIRAL');
+    assert.equal(customSets[0].isCustom, true);
+    assert.equal(customSets[0].genes.length, 5);
+  });
+
+  it('computes deterministic permutation-tested Pre-ranked GSEA NES, Leading-Edge, and scores Hallmark 50 + Custom .gmt', () => {
+    const buf = fs.readFileSync(path.join(FIXTURES, 'bulk_interferon_response.csv'));
+    const opt = inspectAndOptimizeDataset({ filename: 'bulk_interferon_response.csv', buffer: buf });
+    const ds = { id: 'ds_bulk', name: 'bulk', ...opt };
+    const de = runBulkDifferentialExpression({
+      datasets: [ds],
+      refTarget: { datasetId: 'ds_bulk', sourceGroupKey: 'Control', label: 'Control' },
+      queryTarget: { datasetId: 'ds_bulk', sourceGroupKey: 'IFN_Treated', label: 'IFN_Treated' },
+    });
+
+    const customSets = parseGmtContent('LAB_ISG_SET\tCustom ISG\tISG15\tIFIT1\tIFIT3\tMX1\tOAS1\tSTAT1', 'custom.gmt');
+    const pw = runPathwayEnrichment({ deResult: de, customGeneSets: customSets });
+    const hIfnAlpha = pw.pathways.find((p) => p.pathwayId === 'HALLMARK_INTERFERON_ALPHA_RESPONSE');
+    const hG2m = pw.pathways.find((p) => p.pathwayId === 'HALLMARK_G2M_CHECKPOINT');
+    const customHit = pw.pathways.find((p) => p.pathwayId === 'LAB_ISG_SET');
+
+    assert.ok(hIfnAlpha && hIfnAlpha.nes > 1.2 && hIfnAlpha.gseaPValue <= 0.05);
+    assert.ok(hIfnAlpha.leadingEdgeGenes.includes('ISG15'));
+    assert.ok(hG2m && hG2m.nes < -1.0);
+    assert.ok(customHit && customHit.isCustomGmt === true && customHit.nes > 1.2);
+
+    // Determinism check: identical seed produces bit-exact ES/NES/pValue
+    const ranked = de.genes.map((g) => ({ gene: g.gene, score: g.log2FoldChange })).sort((a, b) => b.score - a.score);
+    const r1 = prerankedGseaPermutation(ranked, new Set(['ISG15', 'IFIT1', 'MX1', 'OAS1']), { nPerm: 200, seed: 42 });
+    const r2 = prerankedGseaPermutation(ranked, new Set(['ISG15', 'IFIT1', 'MX1', 'OAS1']), { nPerm: 200, seed: 42 });
+    assert.deepEqual(r1, r2);
+  });
+
+  it('infers activated STAT1/IRF7 and repressed E2F1/FOXM1 TF regulons, flags Cell-Cycle confounding, scores 6 Cell States, and builds Spearman Hub Network', () => {
+    const buf = fs.readFileSync(path.join(FIXTURES, 'bulk_interferon_response.csv'));
+    const opt = inspectAndOptimizeDataset({ filename: 'bulk_interferon_response.csv', buffer: buf });
+    const ds = { id: 'ds_bulk', name: 'bulk', ...opt };
+    const refTarget = { datasetId: 'ds_bulk', sourceGroupKey: 'Control', label: 'Control' };
+    const queryTarget = { datasetId: 'ds_bulk', sourceGroupKey: 'IFN_Treated', label: 'IFN_Treated' };
+    const de = runBulkDifferentialExpression({ datasets: [ds], refTarget, queryTarget });
+
+    // 1. Upstream TF Activity (ULM)
+    const tfRes = runTfRegulonActivity({ deResult: de });
+    const stat1 = tfRes.regulators.find((r) => r.tf === 'STAT1');
+    const e2f1 = tfRes.regulators.find((r) => r.tf === 'E2F1');
+    assert.ok(stat1 && stat1.activityScore > 2.5 && stat1.direction === 'ACTIVATED_IN_QUERY');
+    assert.ok(e2f1 && e2f1.activityScore < -2.0 && e2f1.direction === 'REPRESSED_IN_QUERY');
+
+    // 2. Cell Cycle Phase Scoring + Confounding Alert
+    const cycleRes = runCellCycleScoring({ datasets: [ds], refTarget, queryTarget });
+    assert.equal(cycleRes.confoundingAlert, true);
+    assert.ok(cycleRes.g2mGenesDetected.length >= 3);
+    assert.equal(cycleRes.groupSummaries.length, 2);
+
+    // 3. Cell Fate & Stress State Assessment (6 core states)
+    const stateRes = runCellStateAssessment({ datasets: [ds], refTarget, queryTarget, isScRna: false });
+    assert.equal(stateRes.states.length, 6);
+    assert.ok(stateRes.states.some((s) => s.status === 'SCORED' && s.refRankAuc !== null));
+
+    // 4. Co-Expression Network & Hub Gene Discovery (Spearman)
+    const netRes = runCoexpressionHubNetwork({ datasets: [ds], refTarget, queryTarget, deResult: de });
+    assert.ok(netRes.edgeCount >= 10);
+    assert.ok(netRes.moduleCount >= 1);
+    assert.ok(netRes.hubGenes.length >= 5);
+    assert.ok(netRes.hubGenes[0].weightedCentrality > 0);
+
+    // Exact Spearman sanity check
+    const sp = spearmanCorrelation([1, 2, 3, 4, 5, 6], [2, 4, 6, 8, 10, 12]);
+    assert.ok(Math.abs(sp.rho - 1.0) < 1e-9);
+  });
+
+  it('infers directed Ligand-Receptor Cell-Cell Communication on PBMC scRNA-seq and refuses to fabricate absent pairs', () => {
+    const buf = fs.readFileSync(path.join(FIXTURES, 'scrna_pbmc_subset.csv'));
+    const opt = inspectAndOptimizeDataset({ filename: 'scrna_pbmc_subset.csv', buffer: buf });
+    const ds = { id: 'ds_sc', name: 'pbmc', ...opt };
+    const targets = [
+      { targetId: 't1', datasetId: 'ds_sc', sourceGroupKey: 'Cluster_A', label: 'T cells' },
+      { targetId: 't2', datasetId: 'ds_sc', sourceGroupKey: 'Cluster_B', label: 'B cells' },
+      { targetId: 't3', datasetId: 'ds_sc', sourceGroupKey: 'Cluster_C', label: 'Monocytes' },
+    ];
+    const comm = runCellCellCommunication({ datasets: [ds], targets });
+    assert.ok(comm.testedPairsCount >= 2);
+    assert.ok(comm.interactions.length >= 1);
+    assert.ok(comm.interactions.some((i) => i.ligand === 'HLA-DRA' || i.ligand === 'S100A8'));
+
+    // Dataset with no ligand-receptor pairs must return 0 interactions (never fabricate)
+    const noLrCsv = 'gene_symbol,GrpA_1,GrpA_2,GrpB_1,GrpB_2\nACTB,100,110,105,95\nGAPDH,200,210,195,205\n';
+    const noLrOpt = inspectAndOptimizeDataset({ filename: 'nolr.csv', buffer: Buffer.from(noLrCsv) });
+    const dsNoLr = { id: 'ds_nolr', name: 'nolr', ...noLrOpt };
+    const emptyComm = runCellCellCommunication({
+      datasets: [dsNoLr],
+      targets: [
+        { targetId: 'a', datasetId: 'ds_nolr', sourceGroupKey: 'GrpA', label: 'GrpA' },
+        { targetId: 'b', datasetId: 'ds_nolr', sourceGroupKey: 'GrpB', label: 'GrpB' },
+      ],
+    });
+    assert.equal(emptyComm.testedPairsCount, 0);
+    assert.equal(emptyComm.interactions.length, 0);
   });
 });

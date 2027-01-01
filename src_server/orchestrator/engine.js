@@ -9,6 +9,7 @@ import {
   resolveComparisonTargets,
 } from '../planning/engine.js';
 import {
+  parseGmtContent,
   runBulkDifferentialExpression,
   runFunctionalComparison,
   runMetabolicComparison,
@@ -16,6 +17,13 @@ import {
   runProteinAndLiteratureEnrichment,
   runScRnaDifferentialExpression,
 } from '../skills/registry.js';
+import {
+  runCellCellCommunication,
+  runCellCycleScoring,
+  runCellStateAssessment,
+  runCoexpressionHubNetwork,
+  runTfRegulonActivity,
+} from '../skills/advancedSkills.js';
 import { computeRouter } from '../compute/router.js';
 import { evaluatePrivacyRouting, recordAuditLog } from '../privacy/router.js';
 import { emitDecisionEventNonBlocking, getActiveConfiguration } from '../monitoring/engine.js';
@@ -625,6 +633,11 @@ export async function executeComparisonWorkflow({ comparison, ownerId }) {
   let functionalComparison = null;
   let metabolicComparison = null;
   let morphologyComparison = null;
+  let tfRegulonActivity = null;
+  let cellCellCommunication = null;
+  let cellCycleScoring = null;
+  let cellStateAssessment = null;
+  let coexpressionHubNetwork = null;
   let proteinAndLiterature = { externalLookupExecuted: false, uniprotAnnotations: [], literatureCitations: [] };
 
   // Mark EXECUTING
@@ -635,6 +648,10 @@ export async function executeComparisonWorkflow({ comparison, ownerId }) {
   });
 
   const jobId = `job_${comparison.id}_${Date.now().toString(36)}`;
+  const primaryPair = plan.parameters?.targetPairs?.[0] || null;
+  const primaryRefTarget = primaryPair ? targetMap.get(primaryPair.referenceTargetId) : comparison.targets?.[0];
+  const primaryQryTarget = primaryPair ? targetMap.get(primaryPair.queryTargetId) : comparison.targets?.[1];
+  const isScRnaMode = selectedIds.has('gene_expression_scrna') || datasets[0]?.detectedModality === 'scrna_seq';
 
   try {
     // 1. Differential Expression (Bulk or scRNA-seq)
@@ -660,16 +677,20 @@ export async function executeComparisonWorkflow({ comparison, ownerId }) {
 
     const primaryDe = differentialExpression[0] || null;
 
-    // 2. Pathway Enrichment (ORA + Pre-ranked ES)
+    // 2. Pathway Enrichment (MSigDB Hallmark 50 + GO/Reactome + Custom .gmt: ORA + 400-perm GSEA NES)
     if (selectedIds.has('pathway_enrichment') && primaryDe) {
       const pwExec = await computeRouter.localCpu.execute(`${jobId}_pathway`, () =>
-        runPathwayEnrichment({ deResult: primaryDe, config: activeCfg.configPayload })
+        runPathwayEnrichment({
+          deResult: primaryDe,
+          customGeneSets: comparison.customGeneSets || [],
+          config: activeCfg.configPayload,
+        })
       );
       pathwayEnrichment = pwExec.result;
       telemetryRecords.push({ skillId: 'pathway_enrichment', ...pwExec.telemetry });
     }
 
-    // 3. Cellular Function Inference (Explicit indirect proxy)
+    // 3. Cellular Function Inference (Permutation-tested GSEA NES — explicit indirect proxy)
     if (selectedIds.has('cell_function_inference') && primaryDe) {
       const fnExec = await computeRouter.localCpu.execute(`${jobId}_func`, () =>
         runFunctionalComparison({ deResult: primaryDe })
@@ -687,7 +708,62 @@ export async function executeComparisonWorkflow({ comparison, ownerId }) {
       telemetryRecords.push({ skillId: 'metabolic_comparison', ...metExec.telemetry });
     }
 
-    // 5. Morphology Image Header Comparison (if microscopy images uploaded)
+    // 5. NEW SKILL: Upstream Transcription Factor Activity (DoRothEA / decoupler ULM)
+    if (selectedIds.has('tf_regulon_activity') && primaryDe) {
+      const tfExec = await computeRouter.localCpu.execute(`${jobId}_tf`, () =>
+        runTfRegulonActivity({ deResult: primaryDe })
+      );
+      tfRegulonActivity = tfExec.result;
+      telemetryRecords.push({ skillId: 'tf_regulon_activity', ...tfExec.telemetry });
+    }
+
+    // 6. NEW SKILL: Cell-Cell Communication / Ligand-Receptor Inference (CellPhoneDB-lite)
+    if (selectedIds.has('cell_cell_communication') && (comparison.targets || []).length >= 2) {
+      const commExec = await computeRouter.localCpu.execute(`${jobId}_lr`, () =>
+        runCellCellCommunication({ datasets, targets: comparison.targets || [] })
+      );
+      cellCellCommunication = commExec.result;
+      telemetryRecords.push({ skillId: 'cell_cell_communication', ...commExec.telemetry });
+    }
+
+    // 7. NEW SKILL: Cell Cycle Phase Scoring (Tirosh 2016 G1/S/G2M + Confounding Check)
+    if (selectedIds.has('cell_cycle_scoring') && primaryRefTarget && primaryQryTarget) {
+      const ccExec = await computeRouter.localCpu.execute(`${jobId}_cycle`, () =>
+        runCellCycleScoring({ datasets, refTarget: primaryRefTarget, queryTarget: primaryQryTarget })
+      );
+      cellCycleScoring = ccExec.result;
+      telemetryRecords.push({ skillId: 'cell_cycle_scoring', ...ccExec.telemetry });
+    }
+
+    // 8. NEW SKILL: Cell Fate & Stress State Assessment (6 Core Cellular States)
+    if (selectedIds.has('cell_state_assessment') && primaryRefTarget && primaryQryTarget) {
+      const stExec = await computeRouter.localCpu.execute(`${jobId}_states`, () =>
+        runCellStateAssessment({
+          datasets,
+          refTarget: primaryRefTarget,
+          queryTarget: primaryQryTarget,
+          isScRna: isScRnaMode,
+        })
+      );
+      cellStateAssessment = stExec.result;
+      telemetryRecords.push({ skillId: 'cell_state_assessment', ...stExec.telemetry });
+    }
+
+    // 9. NEW SKILL: Co-Expression Network & Hub Gene Discovery (WGCNA-lite / Spearman)
+    if (selectedIds.has('coexpression_hub_network') && primaryRefTarget && primaryQryTarget) {
+      const netExec = await computeRouter.localCpu.execute(`${jobId}_coexp`, () =>
+        runCoexpressionHubNetwork({
+          datasets,
+          refTarget: primaryRefTarget,
+          queryTarget: primaryQryTarget,
+          deResult: primaryDe,
+        })
+      );
+      coexpressionHubNetwork = netExec.result;
+      telemetryRecords.push({ skillId: 'coexpression_hub_network', ...netExec.telemetry });
+    }
+
+    // 10. Morphology Image Header Comparison (if microscopy images uploaded)
     if (selectedIds.has('morphology_comparison')) {
       const images = datasets
         .filter((d) => d.detectedModality === 'microscopy_image')
@@ -705,7 +781,7 @@ export async function executeComparisonWorkflow({ comparison, ownerId }) {
       };
     }
 
-    // 6. Privacy-Gated Protein & Literature Knowledge Lookup
+    // 11. Privacy-Gated Protein & Literature Knowledge Lookup
     if ((selectedIds.has('protein_analysis') || selectedIds.has('literature_retrieval')) && primaryDe) {
       const sensRank = { PUBLIC: 0, INTERNAL: 1, CONFIDENTIAL: 2, RESTRICTED_PHI: 3 };
       const maxSensitivity = datasets.reduce(
@@ -750,6 +826,11 @@ export async function executeComparisonWorkflow({ comparison, ownerId }) {
       pathwayEnrichment,
       functionalComparison,
       metabolicComparison,
+      tfRegulonActivity,
+      cellCellCommunication,
+      cellCycleScoring,
+      cellStateAssessment,
+      coexpressionHubNetwork,
       morphologyComparison,
       proteinAndLiterature,
       telemetry: telemetryRecords,
@@ -878,3 +959,33 @@ export async function recordResearcherFeedback({ comparison, rating, category, c
 
   return { comparison: updated, feedback: feedbackEntry };
 }
+
+/**
+ * Attach parsed custom .gmt Gene Sets to a comparison (persisted for Pathway ORA + GSEA NES).
+ */
+export async function attachCustomGmtGeneSets({ comparison, gmtText, sourceName = 'Custom User GMT' }) {
+  const parsed = parseGmtContent(gmtText, sourceName);
+  if (parsed.length === 0) {
+    throw new Error('INVALID_GMT: No valid gene sets found (each line requires: SET_NAME<TAB>DESCRIPTION<TAB>GENE1<TAB>GENE2...).');
+  }
+  const db = getDb();
+  const existing = Array.isArray(comparison.customGeneSets) ? comparison.customGeneSets : [];
+  const mergedMap = new Map(existing.map((s) => [s.id, s]));
+  for (const s of parsed) mergedMap.set(s.id, s);
+  const customGeneSets = Array.from(mergedMap.values()).slice(0, 100);
+  const now = new Date().toISOString();
+
+  const updated = {
+    ...comparison,
+    customGeneSets,
+    executionLogs: appendLog(
+      comparison,
+      comparison.state,
+      `Attached ${parsed.length} custom .gmt gene set(s) from "${sourceName}" (total custom sets: ${customGeneSets.length}).`
+    ),
+    updatedAt: now,
+  };
+  await db.collection('comparisons').doc(comparison.id).set(updated);
+  return { comparison: updated, addedCount: parsed.length, customGeneSets };
+}
+

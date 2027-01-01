@@ -121,3 +121,81 @@ def test_benjamini_hochberg_preserves_none_and_monotonicity():
     assert out[1] is None
     assert math.isclose(out[0], 0.006, rel_tol=1e-9)
     assert out[0] <= out[2] <= out[3] <= 1.0
+
+
+def test_cross_language_spearman_and_ulm_tf_match_scipy():
+    """
+    Verifies Node.js v1.1 Spearman rank correlation and Univariate Linear Model (ULM)
+    TF activity OLS t-statistic & two-tailed p-value match scipy.stats to < 1e-5.
+    """
+    scipy_stats = pytest.importorskip("scipy.stats")
+
+    x_vec = [1.2, 2.5, 3.1, 4.8, 5.0, 7.2, 8.9, 10.4]
+    y_vec = [0.9, 2.1, 3.9, 4.2, 5.8, 6.7, 9.5, 11.1]
+    sp_res = scipy_stats.spearmanr(x_vec, y_vec)
+
+    # ULM regression y ~ beta0 + beta1 * w (w in {-1, 0, +1})
+    ulm_w = [1, 1, 1, 1, 0, 0, 0, 0, 0, 0, -1, -1]
+    ulm_y = [4.5, 4.1, 3.8, 4.9, 0.1, -0.2, 0.3, -0.1, 0.05, 0.2, -2.1, -1.9]
+    lr = scipy_stats.linregress(ulm_w, ulm_y)
+    scipy_t = lr.slope / lr.stderr
+
+    node_script = f"""
+    import {{ spearmanCorrelation }} from './src_server/skills/stats.js';
+    import {{ runTfRegulonActivity }} from './src_server/skills/advancedSkills.js';
+    const sp = spearmanCorrelation({json.dumps(x_vec)}, {json.dumps(y_vec)});
+    const genes = [
+      {{ gene: 'ISG15', log2FoldChange: 4.5 }},
+      {{ gene: 'IFIT1', log2FoldChange: 4.1 }},
+      {{ gene: 'MX1', log2FoldChange: 3.8 }},
+      {{ gene: 'OAS1', log2FoldChange: 4.9 }},
+      {{ gene: 'ACTB', log2FoldChange: 0.1 }},
+      {{ gene: 'GAPDH', log2FoldChange: -0.2 }},
+      {{ gene: 'B2M', log2FoldChange: 0.3 }},
+      {{ gene: 'RPL13A', log2FoldChange: -0.1 }},
+      {{ gene: 'EEF1A1', log2FoldChange: 0.05 }},
+      {{ gene: 'UBC', log2FoldChange: 0.2 }},
+      {{ gene: 'MKI67', log2FoldChange: -2.1 }},
+      {{ gene: 'TOP2A', log2FoldChange: -1.9 }},
+    ];
+    // Synthetic ULM check on STAT1 (4 active genes from above: ISG15, IFIT1, MX1, OAS1, plus B2M=1)
+    const tf = runTfRegulonActivity({{ deResult: {{ genes }} }});
+    console.log(JSON.stringify({{ spearman: sp, stat1: tf.regulators.find((r) => r.tf === 'STAT1') }}));
+    """
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", node_script],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = json.loads(proc.stdout)
+    assert abs(out["spearman"]["rho"] - float(sp_res.statistic)) < 1e-6
+    assert abs(out["spearman"]["pValue"] - float(sp_res.pvalue)) < 1e-5
+
+    # Cross-check exact STAT1 ULM against scipy.stats.linregress on the exact 5 STAT1 targets in the 12-gene panel
+    stat1_targets = {"ISG15", "IFIT1", "MX1", "OAS1", "B2M"}
+    panel = [
+        ("ISG15", 4.5), ("IFIT1", 4.1), ("MX1", 3.8), ("OAS1", 4.9),
+        ("ACTB", 0.1), ("GAPDH", -0.2), ("B2M", 0.3), ("RPL13A", -0.1),
+        ("EEF1A1", 0.05), ("UBC", 0.2), ("MKI67", -2.1), ("TOP2A", -1.9),
+    ]
+    w_stat1 = [1.0 if g in stat1_targets else 0.0 for g, _ in panel]
+    y_stat1 = [v for _, v in panel]
+    lr_stat1 = scipy_stats.linregress(w_stat1, y_stat1)
+    expected_t = lr_stat1.slope / lr_stat1.stderr
+    assert abs(out["stat1"]["activityScore"] - round(expected_t, 3)) < 1e-2
+    assert abs(out["stat1"]["pValue"] - float(lr_stat1.pvalue)) < 1e-5
+
+
+def test_heavyweight_v11_adapters_report_honest_dependency_status():
+    from skills.trajectory.velocity_adapter import check_trajectory_availability
+    from skills.multiomics.alignment_adapter import check_multiomics_availability
+
+    traj = check_trajectory_availability()
+    multi = check_multiomics_availability()
+    assert traj["skill_id"] == "trajectory_rna_velocity"
+    assert traj["status"] in ("AVAILABLE_UNVERIFIED", "PENDING_EXTERNAL_CONTAINER")
+    assert multi["skill_id"] == "multiomics_alignment"
+    assert multi["status"] in ("AVAILABLE_UNVERIFIED", "PENDING_EXTERNAL_CONTAINER")
+
