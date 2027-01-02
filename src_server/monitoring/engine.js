@@ -77,8 +77,32 @@ export async function evaluateIssueDetectionAndSuggestions(latestEvent) {
   const recentSnap = await db.collection('decision_events').orderBy('createdAt', 'desc').limit(30).get();
   const events = recentSnap.docs.map((d) => d.data());
 
-  const existingSugSnap = await db.collection('optimization_suggestions').where('status', '==', 'PENDING_REVIEW').get();
-  const pendingComponents = new Set(existingSugSnap.docs.map((d) => d.data().issueKey));
+  const existingSugSnap = await db.collection('optimization_suggestions').get();
+  const existingSuggestions = existingSugSnap.docs.map((d) => d.data());
+  const suppressedIssueKeys = new Set();
+  const suppressedSignatures = new Set();
+
+  for (const sug of existingSuggestions) {
+    const sig = `${sug.affectedComponent || ''}::${sug.proposedModification?.path || ''}::${String(
+      sug.proposedModification?.proposedValue ?? ''
+    )}`;
+    if (sug.status === 'PENDING_REVIEW' || sug.status === 'IN_REVIEW') {
+      if (sug.issueKey) suppressedIssueKeys.add(sug.issueKey);
+      suppressedSignatures.add(sig);
+    } else if (sug.status === 'REJECTED') {
+      // Once a developer rejects a suggestion, never auto-propose the same issueKey or modification again
+      if (sug.issueKey) suppressedIssueKeys.add(sug.issueKey);
+      suppressedSignatures.add(sig);
+    } else if (sug.status === 'APPROVED') {
+      if (
+        sug.supportingEvidence?.configVersion === activeCfg.versionTag ||
+        sug.releasedVersionTag === activeCfg.versionTag
+      ) {
+        if (sug.issueKey) suppressedIssueKeys.add(sug.issueKey);
+        suppressedSignatures.add(sig);
+      }
+    }
+  }
 
   const candidates = [];
 
@@ -86,7 +110,7 @@ export async function evaluateIssueDetectionAndSuggestions(latestEvent) {
   const mappingUncertaintyEvents = events.filter(
     (e) => (e.decisionSummary?.uncertainMappingCount || 0) > 0 || (e.decisionSummary?.userOverrideCount || 0) > 0
   );
-  if (mappingUncertaintyEvents.length >= 1 && !pendingComponents.has('semantic_mapping_threshold')) {
+  if (mappingUncertaintyEvents.length >= 1 && !suppressedIssueKeys.has('semantic_mapping_threshold')) {
     const curThresh = activeCfg.configPayload?.semanticMapping?.confidenceAutoApproveThreshold ?? 0.85;
     const proposedThresh = Math.max(0.75, Math.round((curThresh - 0.05) * 100) / 100);
     candidates.push({
@@ -118,7 +142,7 @@ export async function evaluateIssueDetectionAndSuggestions(latestEvent) {
       (e.decisionSummary?.feedbackRating !== null && Number(e.decisionSummary?.feedbackRating) <= 3) ||
       e.errorCategory === 'UNDERPOWERED_DATA'
   );
-  if (feedbackEvents.length >= 1 && !pendingComponents.has('pathway_fdr_sensitivity')) {
+  if (feedbackEvents.length >= 1 && !suppressedIssueKeys.has('pathway_fdr_sensitivity')) {
     const curFdr = activeCfg.configPayload?.pathwayEnrichment?.fdrThreshold ?? 0.1;
     const proposedFdr = curFdr === 0.1 ? 0.05 : 0.1;
     candidates.push({
@@ -145,7 +169,7 @@ export async function evaluateIssueDetectionAndSuggestions(latestEvent) {
 
   // Pattern 3: Latency / execution performance observation on multi-skill runs
   const slowEvents = events.filter((e) => Number(e.durationMs || 0) > 1200 || (e.selectedSkills || []).length >= 4);
-  if (slowEvents.length >= 2 && !pendingComponents.has('loo_robustness_guard')) {
+  if (slowEvents.length >= 2 && !suppressedIssueKeys.has('loo_robustness_guard')) {
     candidates.push({
       issueKey: 'loo_robustness_guard',
       affectedComponent: 'skills/gene_expression/loo_scheduler',
@@ -172,6 +196,10 @@ export async function evaluateIssueDetectionAndSuggestions(latestEvent) {
   for (const prop of candidates) {
     // Hard Policy Guard: NEVER generate suggestions modifying privacy/security/access_control
     if (isProtectedComponent(prop.affectedComponent)) continue;
+    const sig = `${prop.affectedComponent || ''}::${prop.proposedModification?.path || ''}::${String(
+      prop.proposedModification?.proposedValue ?? ''
+    )}`;
+    if (suppressedSignatures.has(sig)) continue;
     const id = `sug_${crypto.randomBytes(5).toString('hex')}`;
     const suggestion = {
       id,
@@ -357,14 +385,33 @@ export async function rejectSuggestion(suggestionId, { developerUser, notes = ''
   if (!snap.exists) throw new Error('Suggestion not found');
   const sug = snap.data();
 
+  const now = new Date().toISOString();
   const updated = {
     ...sug,
     status: 'REJECTED',
     reviewedBy: developerUser.email || developerUser.uid,
     reviewNotes: notes || 'Rejected during developer review.',
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
   };
   await ref.set(updated);
+
+  // Also dismiss any duplicate pending/in-review proposals with the same issueKey
+  if (sug.issueKey) {
+    const dupSnap = await db.collection('optimization_suggestions').where('issueKey', '==', sug.issueKey).get();
+    for (const d of dupSnap.docs) {
+      if (d.id === suggestionId) continue;
+      const other = d.data();
+      if (other.status === 'PENDING_REVIEW' || other.status === 'IN_REVIEW') {
+        await db.collection('optimization_suggestions').doc(d.id).set({
+          ...other,
+          status: 'REJECTED',
+          reviewedBy: developerUser.email || developerUser.uid,
+          reviewNotes: `Auto-dismissed duplicate of rejected proposal ${sug.proposalId}.`,
+          updatedAt: now,
+        });
+      }
+    }
+  }
 
   await recordAuditLog({
     actorUid: developerUser.uid,

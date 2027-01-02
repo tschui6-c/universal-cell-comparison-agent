@@ -7,6 +7,7 @@ export const DeveloperDashboard: React.FC<{ isSignedIn: boolean }> = ({ isSigned
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [suggestionFilter, setSuggestionFilter] = useState<'PENDING' | 'REJECTED' | 'APPROVED' | 'ALL'>('PENDING');
 
   const loadDashboard = async () => {
     setLoading(true);
@@ -154,89 +155,143 @@ export const DeveloperDashboard: React.FC<{ isSignedIn: boolean }> = ({ isSigned
           </div>
 
           {/* Optimization Suggestions Review Queue */}
-          <div className="surface-card">
-            <div className="row-between" style={{ marginBottom: 12 }}>
-              <div className="row-gap">
-                <Activity size={17} color="var(--accent-teal)" />
-                <h3>Agent Optimization Suggestions (Monitoring → Suggestion → Staging → Approval → Versioned Release)</h3>
-              </div>
-            </div>
+          {(() => {
+            const allSuggestions = data.suggestions || [];
+            const pendingList = allSuggestions.filter((s: any) => s.status === 'PENDING_REVIEW' || s.status === 'IN_REVIEW');
+            const rejectedList = allSuggestions.filter((s: any) => s.status === 'REJECTED');
+            const approvedList = allSuggestions.filter((s: any) => s.status === 'APPROVED');
+            const visibleSuggestions =
+              suggestionFilter === 'PENDING'
+                ? pendingList
+                : suggestionFilter === 'REJECTED'
+                ? rejectedList
+                : suggestionFilter === 'APPROVED'
+                ? approvedList
+                : allSuggestions;
 
-            {(data.suggestions || []).length === 0 ? (
-              <p style={{ color: 'var(--ink-muted)', margin: 0 }}>
-                No pending suggestions yet. Run comparisons or submit feedback/overrides to trigger Track B issue detection, or click "Propose Config Optimization".
-              </p>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {data.suggestions.map((sug: any) => (
-                  <div key={sug.id} style={{ border: '1px solid var(--border-hairline)', borderRadius: 8, padding: 14 }}>
-                    <div className="row-between" style={{ marginBottom: 8 }}>
-                      <div>
-                        <span className="mono" style={{ fontWeight: 600 }}>{sug.proposalId}</span>{' '}
-                        <span className="badge badge-blue">{sug.affectedComponent}</span>{' '}
-                        <span
-                          className={`badge ${
-                            sug.status === 'APPROVED'
-                              ? 'badge-teal'
-                              : sug.status === 'REJECTED'
-                              ? 'badge-crimson'
-                              : 'badge-amber'
-                          }`}
-                        >
-                          {sug.status}
-                        </span>
-                      </div>
-                      {(sug.status === 'PENDING_REVIEW' || sug.status === 'IN_REVIEW') && (
-                        <div className="row-gap">
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => handleAction(`/api/v1/developer/suggestions/${sug.id}/review`, { notes: 'Staging checks inspected' })}
-                          >
-                            Mark In Review
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-primary"
-                            onClick={() => handleAction(`/api/v1/developer/suggestions/${sug.id}/approve`, { notes: 'Approved for versioned release' })}
-                          >
-                            <Check size={13} /> Approve & Release Version
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-danger"
-                            onClick={() => handleAction(`/api/v1/developer/suggestions/${sug.id}/reject`, { notes: 'Rejected by developer' })}
-                          >
-                            <X size={13} /> Reject
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <p style={{ margin: '0 0 8px', fontSize: 13 }}><strong>Issue:</strong> {sug.issueDescription}</p>
-                    {sug.diff && <pre className="diff-block" style={{ marginBottom: 8 }}>{sug.diff}</pre>}
-                    <div className="grid-3" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                      <div><strong>Rationale:</strong> {sug.rationale}</div>
-                      <div><strong>Expected Impact:</strong> {sug.expectedImpact}</div>
-                      <div><strong>Risks:</strong> {sug.risks}</div>
-                    </div>
-                    {sug.stagingTestResults && (
-                      <div className="row-gap" style={{ marginTop: 8 }}>
-                        <span className={`badge ${sug.stagingTestResults.passedAll ? 'badge-teal' : 'badge-crimson'}`}>
-                          Staging Checks: {sug.stagingTestResults.passedAll ? 'PASSED' : 'FAILED'}
-                        </span>
-                        {(sug.stagingTestResults.checks || []).map((c: any) => (
-                          <span key={c.name} className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                            {c.passed ? '✓' : '✗'} {c.name}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+            return (
+              <div className="surface-card">
+                <div className="row-between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+                  <div className="row-gap">
+                    <Activity size={17} color="var(--accent-teal)" />
+                    <h3>Agent Optimization Suggestions (Monitoring → Suggestion → Staging → Approval → Versioned Release)</h3>
                   </div>
-                ))}
+                  <div className="row-gap">
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${suggestionFilter === 'PENDING' ? 'btn-primary' : ''}`}
+                      onClick={() => setSuggestionFilter('PENDING')}
+                    >
+                      Pending ({pendingList.length})
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${suggestionFilter === 'REJECTED' ? 'btn-primary' : ''}`}
+                      onClick={() => setSuggestionFilter('REJECTED')}
+                    >
+                      Rejected ({rejectedList.length})
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${suggestionFilter === 'APPROVED' ? 'btn-primary' : ''}`}
+                      onClick={() => setSuggestionFilter('APPROVED')}
+                    >
+                      Approved ({approvedList.length})
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${suggestionFilter === 'ALL' ? 'btn-primary' : ''}`}
+                      onClick={() => setSuggestionFilter('ALL')}
+                    >
+                      All ({allSuggestions.length})
+                    </button>
+                  </div>
+                </div>
+
+                {visibleSuggestions.length === 0 ? (
+                  <p style={{ color: 'var(--ink-muted)', margin: 0 }}>
+                    {suggestionFilter === 'PENDING'
+                      ? 'No pending optimization suggestions. Rejected suggestions are suppressed from re-appearing automatically.'
+                      : `No ${suggestionFilter.toLowerCase()} suggestions found.`}
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    {visibleSuggestions.map((sug: any) => (
+                      <div key={sug.id} style={{ border: '1px solid var(--border-hairline)', borderRadius: 8, padding: 14 }}>
+                        <div className="row-between" style={{ marginBottom: 8 }}>
+                          <div>
+                            <span className="mono" style={{ fontWeight: 600 }}>{sug.proposalId}</span>{' '}
+                            <span className="badge badge-blue">{sug.affectedComponent}</span>{' '}
+                            <span
+                              className={`badge ${
+                                sug.status === 'APPROVED'
+                                  ? 'badge-teal'
+                                  : sug.status === 'REJECTED'
+                                  ? 'badge-crimson'
+                                  : 'badge-amber'
+                              }`}
+                            >
+                              {sug.status}
+                            </span>
+                            {sug.status === 'REJECTED' && (
+                              <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--ink-muted)' }}>
+                                (Suppressed from auto-regeneration)
+                              </span>
+                            )}
+                          </div>
+                          {(sug.status === 'PENDING_REVIEW' || sug.status === 'IN_REVIEW') && (
+                            <div className="row-gap">
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => handleAction(`/api/v1/developer/suggestions/${sug.id}/review`, { notes: 'Staging checks inspected' })}
+                              >
+                                Mark In Review
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() => handleAction(`/api/v1/developer/suggestions/${sug.id}/approve`, { notes: 'Approved for versioned release' })}
+                              >
+                                <Check size={13} /> Approve & Release Version
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-danger"
+                                onClick={() => handleAction(`/api/v1/developer/suggestions/${sug.id}/reject`, { notes: 'Rejected by developer' })}
+                              >
+                                <X size={13} /> Reject
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <p style={{ margin: '0 0 8px', fontSize: 13 }}><strong>Issue:</strong> {sug.issueDescription}</p>
+                        {sug.diff && <pre className="diff-block" style={{ marginBottom: 8 }}>{sug.diff}</pre>}
+                        <div className="grid-3" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                          <div><strong>Rationale:</strong> {sug.rationale}</div>
+                          <div><strong>Expected Impact:</strong> {sug.expectedImpact}</div>
+                          <div><strong>Risks:</strong> {sug.risks}</div>
+                        </div>
+                        {sug.stagingTestResults && (
+                          <div className="row-gap" style={{ marginTop: 8 }}>
+                            <span className={`badge ${sug.stagingTestResults.passedAll ? 'badge-teal' : 'badge-crimson'}`}>
+                              Staging Checks: {sug.stagingTestResults.passedAll ? 'PASSED' : 'FAILED'}
+                            </span>
+                            {(sug.stagingTestResults.checks || []).map((c: any) => (
+                              <span key={c.name} className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                {c.passed ? '✓' : '✗'} {c.name}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            );
+          })()}
 
           {/* Configuration Versions & One-Click Rollback */}
           <div className="grid-2" style={{ marginTop: 16 }}>

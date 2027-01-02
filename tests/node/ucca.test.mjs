@@ -10,6 +10,7 @@ process.env.UCCA_TEST_STORE = 'memory';
 
 import { createApp } from '../../server.js';
 import { resetTestDb } from '../../src_server/storage/store.js';
+import { emitDecisionEventNonBlocking } from '../../src_server/monitoring/engine.js';
 import { inferGroupFromSampleName, inspectAndOptimizeDataset } from '../../src_server/optimization/engine.js';
 import { computeGroupMeanExpression, identifyCellCandidates, labelsMatchOntology } from '../../src_server/cell_selection/engine.js';
 import { assessComparability, buildAndValidateComparisonPlan, resolveComparisonTargets } from '../../src_server/planning/engine.js';
@@ -530,6 +531,55 @@ describe('5. End-to-End REST API, Checkpoints, Tenant Isolation & Developer Gove
     });
     assert.equal(rbRes.status, 200);
     assert.equal(rbRes.json.configurationVersion.versionTag, 'v1.0.0');
+  });
+
+  it('never re-generates an optimization suggestion after a developer rejects it', async () => {
+    const dev = 'test-developer-token';
+    for (let i = 1; i <= 2; i += 1) {
+      const { pendingWrite } = emitDecisionEventNonBlocking({
+        taskId: `cmp_slow_${i}`,
+        stage: 'EXECUTE',
+        durationMs: 1850,
+        selectedSkills: ['gene_expression_bulk', 'pathway_enrichment', 'tf_regulon_activity', 'cell_state_assessment'],
+        configVersion: 'v1.0.0',
+        errorCategory: 'NONE',
+      });
+      await pendingWrite;
+    }
+
+    const dash1 = await req('GET', '/api/v1/developer/dashboard', { token: dev });
+    assert.equal(dash1.status, 200);
+    const looSug = dash1.json.suggestions.find(
+      (s) => s.issueKey === 'loo_robustness_guard' && s.status === 'PENDING_REVIEW'
+    );
+    assert.ok(looSug, 'Expected loo_robustness_guard suggestion to be generated initially');
+
+    const rejRes = await req('POST', `/api/v1/developer/suggestions/${looSug.id}/reject`, {
+      token: dev,
+      body: { notes: 'Do not cap LOO genes' },
+    });
+    assert.equal(rejRes.status, 200);
+    assert.equal(rejRes.json.suggestion.status, 'REJECTED');
+
+    // Emit more slow multi-skill events and confirm the rejected suggestion does not reappear
+    for (let i = 3; i <= 5; i += 1) {
+      const { pendingWrite } = emitDecisionEventNonBlocking({
+        taskId: `cmp_slow_${i}`,
+        stage: 'EXECUTE',
+        durationMs: 2200,
+        selectedSkills: ['gene_expression_bulk', 'pathway_enrichment', 'tf_regulon_activity', 'cell_state_assessment'],
+        configVersion: 'v1.0.0',
+        errorCategory: 'NONE',
+      });
+      await pendingWrite;
+    }
+
+    const dash2 = await req('GET', '/api/v1/developer/dashboard', { token: dev });
+    assert.equal(dash2.status, 200);
+    const looPendingAfterReject = dash2.json.suggestions.filter(
+      (s) => s.issueKey === 'loo_robustness_guard' && s.status === 'PENDING_REVIEW'
+    );
+    assert.equal(looPendingAfterReject.length, 0, 'Rejected suggestion must not be regenerated');
   });
 
   it('serves unauthenticated clinical oncology drug-response sandbox walkthrough with verified proliferation, apoptosis, and chemoresistance signals', async () => {
